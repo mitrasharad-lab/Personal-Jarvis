@@ -23,8 +23,10 @@ you can start a conversation on your laptop and pick it up on your phone.
 - **Live information.** Uses web search for anything time-sensitive (rates, rules, news, job market).
 - **Voice.** Mic button for speech-to-text and a speaker toggle that reads replies aloud (in
   browsers that support it: Chrome on Android and desktop, Safari on iPhone and Mac).
-- **Phone app.** Installable to your home screen (it's a PWA), with a sign-in that keeps each
-  device signed in for 90 days.
+- **Phone app.** Installs to your home screen and opens full screen like a normal app. On phones it
+  opens on a talk screen: an animated Jarvis orb you tap to speak to, which listens, thinks and
+  answers out loud (turn on *Hands-free* to keep the conversation going). Tap 💬 for the full chat.
+  Each device stays signed in for 90 days.
 
 ## Quick start (on your laptop)
 

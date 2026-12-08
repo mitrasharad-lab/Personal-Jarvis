@@ -8,7 +8,9 @@
   <meta name="apple-mobile-web-app-title" content="Jarvis">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/static/icon.svg">
-  <link rel="apple-touch-icon" href="/static/icon.svg">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="mobile-web-app-capable" content="yes">
   <title>Jarvis</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
@@ -33,7 +35,26 @@
         <select id="mode"></select>
       </label>
       <button id="speak" class="icon" title="Read replies aloud" aria-pressed="false">🔈</button>
+      <button id="view-toggle" class="icon" title="Switch between talking and typing">💬</button>
     </header>
+
+    <section id="talk" data-state="idle" hidden>
+      <div id="install-hint" hidden></div>
+      <div id="orb" role="button" tabindex="0" aria-label="Tap to talk to Jarvis">
+        <div class="ring r3"></div><div class="ring r2"></div><div class="ring r1"></div><div class="core"></div>
+      </div>
+      <div id="talk-status">Tap to talk</div>
+      <div id="talk-caption" aria-live="polite"><div class="you"></div><div class="jarvis"></div></div>
+      <form id="talk-form" hidden>
+        <input id="talk-input" placeholder="Type to Jarvis…" autocomplete="off" enterkeyhint="send">
+        <button class="primary" type="submit">Send</button>
+      </form>
+      <div class="talk-bar">
+        <button type="button" id="handsfree" aria-pressed="false" title="Keep listening after each reply">Hands-free</button>
+        <button type="button" id="talk-type">Type</button>
+        <button type="button" id="install" hidden>Install app</button>
+      </div>
+    </section>
 
     <section id="messages" aria-live="polite"></section>
 

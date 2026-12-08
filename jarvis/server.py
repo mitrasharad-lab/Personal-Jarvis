@@ -9,6 +9,8 @@ import json
 import os
 import secrets
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -172,6 +174,38 @@ def create_app(settings: Settings | None = None, jarvis: Jarvis | None = None) -
                 yield f"data: {json.dumps(err)}\n\n"
 
         return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+    speech_token: dict[str, Any] = {"token": "", "at": 0.0}
+    azure_on = bool(settings.azure_speech_key and settings.azure_speech_region)
+
+    @app.get("/api/speech", dependencies=guard)
+    def speech_config() -> dict[str, Any]:
+        if not azure_on:
+            return {"azure": False}
+        return {
+            "azure": True,
+            "region": settings.azure_speech_region,
+            "voices": {"en": settings.azure_voice_en, "hi": settings.azure_voice_hi},
+        }
+
+    @app.post("/api/speech/token", dependencies=guard)
+    def speech_token_issue() -> dict[str, str]:
+        """A 10-minute Azure Speech token, so the key itself never reaches the browser."""
+        if not azure_on:
+            raise HTTPException(404, "Azure Speech is not configured")
+        if time.time() - speech_token["at"] > 8 * 60:
+            url = f"https://{settings.azure_speech_region}.api.cognitive.microsoft.com/sts/v1.0/issueToken"
+            req = urllib.request.Request(
+                url, data=b"", method="POST", headers={"Ocp-Apim-Subscription-Key": settings.azure_speech_key}
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=10) as res:
+                    speech_token.update(token=res.read().decode(), at=time.time())
+            except urllib.error.HTTPError as e:
+                raise HTTPException(502, f"Azure Speech refused the key ({e.code})") from e
+            except urllib.error.URLError as e:
+                raise HTTPException(502, "Couldn't reach Azure Speech") from e
+        return {"token": speech_token["token"], "region": settings.azure_speech_region}
 
     @app.get("/api/memories", dependencies=guard)
     def memories() -> list[dict[str, Any]]:

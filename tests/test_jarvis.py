@@ -241,3 +241,32 @@ def test_voice_messages_tell_claude_the_spoken_language(settings):
     context = client.requests[0]["messages"][0]["content"][0]["text"]
     assert "Spoken by voice (Hindi)" in context
     assert "Devanagari" in client.requests[0]["system"][0]["text"]
+
+
+def test_speech_endpoints(settings, monkeypatch):
+    jarvis, _ = make(settings, [])
+    client = TestClient(create_app(settings, jarvis))
+    assert client.get("/api/speech").json() == {"azure": False}
+    assert client.post("/api/speech/token").status_code == 404
+
+    s = replace(settings, azure_speech_key="SECRETKEY123", azure_speech_region="centralindia")
+    calls = []
+
+    class FakeRes:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return b"tok123"
+
+    def fake_urlopen(req, timeout=0):
+        calls.append((req.full_url, req.headers))
+        return FakeRes()
+
+    monkeypatch.setattr("jarvis.server.urllib.request.urlopen", fake_urlopen)
+    client = TestClient(create_app(s, make(s, [])[0]))
+    cfg = client.get("/api/speech").json()
+    assert cfg["azure"] and cfg["voices"]["hi"] == "hi-IN-SwaraNeural"
+    assert client.post("/api/speech/token").json()["token"] == "tok123"
+    client.post("/api/speech/token")
+    assert len(calls) == 1  # cached
+    assert "centralindia.api.cognitive.microsoft.com" in calls[0][0]
+    assert "SECRETKEY123" not in client.get("/api/speech").text  # key never reaches the browser

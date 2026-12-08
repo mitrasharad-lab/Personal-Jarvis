@@ -21,6 +21,11 @@ you can start a conversation on your laptop and pick it up on your phone.
 - **Money log.** Tell it what you spent or earned; it keeps a simple ledger and summarises it
   before giving money advice (INR by default).
 - **Live information.** Uses web search for anything time-sensitive (rates, rules, news, job market).
+- **A talking 3D face.** On the talk screen Jarvis appears as a 3D woman with a headset in a
+  holographic studio. Her mouth follows what she says, she blinks, looks at you and greets you with a
+  namaste. With Azure Speech configured (below) she speaks with Microsoft's Indian English and Hindi
+  neural voices and the lip-sync follows the voice exactly; without it she uses your device's voice and
+  the lip-sync is estimated from the text. You can turn the face off in the Voice panel to save battery.
 - **Voice.** Mic button for speech-to-text and a speaker toggle that reads replies aloud (in
   browsers that support it: Chrome on Android and desktop, Safari on iPhone and Mac).
 - **Phone app.** Installs to your home screen and opens full screen like a normal app. On phones it
@@ -104,6 +109,20 @@ The terminal then shares the same history and memory as your phone and browser.
 | `JARVIS_SECRET` | (unset) | Extra secret mixed into sign-in cookies |
 | `JARVIS_HOST` / `JARVIS_PORT` | `127.0.0.1` / `8000` | Where the web server listens |
 | `JARVIS_SERVER_URL` | (unset) | Makes the terminal client use a remote Jarvis server |
+| `AZURE_SPEECH_KEY` | (unset) | Azure Speech key: natural Hindi + English voice with accurate lip-sync |
+| `AZURE_SPEECH_REGION` | (unset) | Azure Speech region, e.g. `centralindia` |
+| `JARVIS_VOICE_EN` | `en-IN-NeerjaNeural` | Azure voice for English replies |
+| `JARVIS_VOICE_HI` | `hi-IN-SwaraNeural` | Azure voice for Hindi replies |
+
+### Natural voice and accurate lip-sync (Azure Speech, free tier)
+
+1. In the [Azure portal](https://portal.azure.com), create a **Speech** resource (Azure AI services →
+   Speech). Choose the region *Central India* and the **Free F0** pricing tier, which includes 0.5 million
+   characters of neural voice a month.
+2. Open the resource → **Keys and Endpoint**, copy *Key 1* and the *Location/Region*.
+3. Set `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` (on Railway: service → Variables) and redeploy.
+
+The key stays on the server: the browser only gets a 10-minute token.
 
 ## How it works
 

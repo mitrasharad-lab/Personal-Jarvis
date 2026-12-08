@@ -23,6 +23,7 @@ from .tools import ToolExecutor, build_tools
 
 BETAS = ["server-side-fallback-2026-07-01", "thinking-binding-controls-2026-08-01"]
 STALE_AFTER = timedelta(hours=6)
+VOICE_LANGS = {"en-IN": "English, Indian accent", "hi-IN": "Hindi"}
 MAX_JSON_RETRIES = 2
 
 Event = dict[str, Any]
@@ -51,7 +52,9 @@ class Jarvis:
 
     # ---- one turn ---------------------------------------------------------
 
-    def chat(self, conv_id: int, user_text: str, mode: str | None = None) -> Iterator[Event]:
+    def chat(
+        self, conv_id: int, user_text: str, mode: str | None = None, voice_lang: str | None = None
+    ) -> Iterator[Event]:
         conv = self.db.get_conversation(conv_id)
         if conv is None:
             yield {"type": "error", "text": "Conversation not found."}
@@ -63,6 +66,8 @@ class Jarvis:
 
         history = self.db.api_messages(conv_id)
         stamp = local_now(self.settings).strftime("%a %d %b %Y, %H:%M %Z")
+        if voice_lang in VOICE_LANGS:
+            stamp += f". Spoken by voice ({VOICE_LANGS[voice_lang]}); your reply will be read aloud"
         new: list[dict[str, Any]] = [
             {
                 "role": "user",

@@ -232,3 +232,12 @@ def test_terminal_shares_history_with_server(settings):
     finally:
         server.should_exit = True
         thread.join(5)
+
+
+def test_voice_messages_tell_claude_the_spoken_language(settings):
+    jarvis, client = make(settings, [FakeMessage([{"type": "text", "text": "नमस्ते!"}], "end_turn")])
+    cid = jarvis.new_conversation()
+    list(jarvis.chat(cid, "नमस्ते जार्विस", voice_lang="hi-IN"))
+    context = client.requests[0]["messages"][0]["content"][0]["text"]
+    assert "Spoken by voice (Hindi)" in context
+    assert "Devanagari" in client.requests[0]["system"][0]["text"]

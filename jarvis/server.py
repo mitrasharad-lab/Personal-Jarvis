@@ -34,6 +34,7 @@ class NewConversation(BaseModel):
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=20000)
     mode: str | None = None
+    voice_lang: str | None = None
 
 
 class Login(BaseModel):
@@ -164,7 +165,7 @@ def create_app(settings: Settings | None = None, jarvis: Jarvis | None = None) -
 
         def events():
             try:
-                for event in jarvis.chat(conv_id, body.message, body.mode):
+                for event in jarvis.chat(conv_id, body.message, body.mode, body.voice_lang):
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
             except Exception as e:  # never leave the client hanging on a half-open stream
                 err = {"type": "error", "text": f"Something went wrong: {type(e).__name__}"}

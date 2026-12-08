@@ -363,6 +363,7 @@ async function openPanel(kind) {
 }
 
 // ---------- talk screen: the orb ----------
+const VIEW_KEY = "jarvis.view.v2";  // v2: earlier versions saved "chat" as the laptop default
 const talk = { rec: null, heard: "", handsfree: false, lang: localStorage.getItem("jarvis.lang") || "en-IN" };
 function setOrb(stateName, label) {
   $("#talk").dataset.state = stateName;
@@ -379,9 +380,9 @@ function setView(view) {
   const t = view === "talk";
   document.body.classList.toggle("talk", t);
   $("#talk").hidden = !t;
-  $("#view-toggle").textContent = t ? "💬" : "◉";
+  $("#view-toggle").textContent = t ? "💬 Chat" : "◉ Talk";
   $("#view-toggle").title = t ? "Show the chat" : "Talk to Jarvis";
-  localStorage.setItem("jarvis.view", view);
+  localStorage.setItem(VIEW_KEY, view);
   if (!t) { stopTalk(); scrollDown(); state.avatar?.pause(); }
   else state.avatar?.resume();
 }
@@ -505,9 +506,8 @@ function setupTalk() {
   const name = state.config?.user_name && state.config.user_name !== "there" ? ` ${state.config.user_name}` : "";
   $("#talk-caption .jarvis").classList.add("greet");
   $("#talk-caption .jarvis").textContent = `Hi${name}. ${speechSupported() ? `Tap ${tapWhat} and tell me what's on your mind.` : `Tap ${tapWhat} and type what's on your mind.`}`;
-  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
-  const phone = matchMedia("(pointer: coarse)").matches && innerWidth < 760;
-  setView(localStorage.getItem("jarvis.view") || (standalone || phone ? "talk" : "chat"));
+  // Jarvis opens on the talk screen (the face) on every device; 💬 Chat switches to the transcript.
+  setView(localStorage.getItem(VIEW_KEY) || "talk");
 }
 
 // ---------- install as an app ----------

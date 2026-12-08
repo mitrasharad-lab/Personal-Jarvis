@@ -29,6 +29,10 @@ class Settings:
     username: str
     password: str
     secret: str
+    azure_speech_key: str = ""
+    azure_speech_region: str = ""
+    azure_voice_en: str = "en-IN-NeerjaNeural"
+    azure_voice_hi: str = "hi-IN-SwaraNeural"
     max_tool_rounds: int = 12
 
     @classmethod
@@ -47,4 +51,8 @@ class Settings:
             username=os.getenv("JARVIS_USERNAME", "").strip(),
             password=os.getenv("JARVIS_PASSWORD", "").strip(),
             secret=os.getenv("JARVIS_SECRET", "").strip(),
+            azure_speech_key=os.getenv("AZURE_SPEECH_KEY", "").strip(),
+            azure_speech_region=os.getenv("AZURE_SPEECH_REGION", "").strip(),
+            azure_voice_en=os.getenv("JARVIS_VOICE_EN", "").strip() or "en-IN-NeerjaNeural",
+            azure_voice_hi=os.getenv("JARVIS_VOICE_HI", "").strip() or "hi-IN-SwaraNeural",
         )

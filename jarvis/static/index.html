@@ -13,6 +13,9 @@
   <meta name="mobile-web-app-capable" content="yes">
   <title>Jarvis</title>
   <link rel="stylesheet" href="/static/style.css">
+  <script type="importmap">
+    { "imports": { "three": "/static/vendor/three/build/three.module.js", "three/addons/": "/static/vendor/three/addons/" } }
+  </script>
 </head>
 <body>
   <aside id="sidebar">
@@ -40,6 +43,11 @@
 
     <section id="talk" data-state="idle" hidden>
       <div id="install-hint" hidden></div>
+      <div id="avatar-stage" hidden role="button" tabindex="0" aria-label="Tap to talk to Jarvis">
+        <div class="holo holo-a"></div><div class="holo holo-b"></div><div class="holo holo-c"></div>
+        <div id="avatar"></div>
+        <div id="avatar-loading">Waking up Jarvis… <span id="avatar-pct"></span></div>
+      </div>
       <div id="orb" role="button" tabindex="0" aria-label="Tap to talk to Jarvis">
         <div class="ring r3"></div><div class="ring r2"></div><div class="ring r1"></div><div class="core"></div>
       </div>

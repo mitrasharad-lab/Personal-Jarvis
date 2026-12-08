@@ -296,6 +296,13 @@ function voicePanel(bodyEl) {
   hsel.value = localStorage.getItem(VOICE_KEY + ".hi") || "";
   hsel.onchange = () => { if (hsel.value) localStorage.setItem(VOICE_KEY + ".hi", hsel.value); else localStorage.removeItem(VOICE_KEY + ".hi"); };
   hiRow.querySelector("button").onclick = () => speak("नमस्ते, मैं जार्विस हूँ। आज मैं आपकी क्या मदद कर सकती हूँ?");
+  const faceRow = document.createElement("label");
+  faceRow.className = "row";
+  faceRow.innerHTML = '<input type="checkbox" id="face-toggle"> <span class="grow">Show Jarvis\'s 3D face on the talk screen (turn off to save battery)</span>';
+  bodyEl.appendChild(faceRow);
+  const ft = faceRow.querySelector("input");
+  ft.checked = localStorage.getItem("jarvis.face") !== "off";
+  ft.onchange = () => { localStorage.setItem("jarvis.face", ft.checked ? "on" : "off"); location.reload(); };
   const tip = document.createElement("p"); tip.className = "sub";
   tip.textContent = "Tip: to add an Indian English or Hindi voice, on iPhone go to Settings › Accessibility › Spoken Content › Voices › English › English (India), or Hindi; on Android, Settings › Text-to-speech › Google › Install voice data › English (India); on Windows, Settings › Time & language › Speech › Add voices › English (India). Microsoft Edge also offers the natural-sounding \"Neerja\" voice.";
   bodyEl.appendChild(tip);
@@ -359,6 +366,7 @@ async function openPanel(kind) {
 const talk = { rec: null, heard: "", handsfree: false, lang: localStorage.getItem("jarvis.lang") || "en-IN" };
 function setOrb(stateName, label) {
   $("#talk").dataset.state = stateName;
+  state.avatar?.setState(stateName);
   $("#talk-status").textContent = label ?? {
     idle: speechSupported() ? "Tap to talk" : "Tap to type",
     listening: "Listening…", thinking: "Thinking…", speaking: "Speaking… tap to stop",
@@ -374,7 +382,8 @@ function setView(view) {
   $("#view-toggle").textContent = t ? "💬" : "◉";
   $("#view-toggle").title = t ? "Show the chat" : "Talk to Jarvis";
   localStorage.setItem("jarvis.view", view);
-  if (!t) { stopTalk(); scrollDown(); }
+  if (!t) { stopTalk(); scrollDown(); state.avatar?.pause(); }
+  else state.avatar?.resume();
 }
 
 function listen() {
@@ -382,6 +391,7 @@ function listen() {
   if (!SR) { showTalkForm(); return; }
   if (state.busy) return;
   speechSynthesis?.cancel();
+  state.avatar?.stop();
   const rec = new SR();
   rec.lang = talk.lang; rec.interimResults = true; rec.continuous = false;
   talk.rec = rec; talk.heard = "";
@@ -419,7 +429,7 @@ async function ask(text, voiceLang) {
   if (error && !reply) { setOrb("idle", error === "busy" ? "One moment…" : error); return; }
   if (!isTalkView()) return;
   setOrb("speaking");
-  await speak(reply);
+  await talkSpeak(reply);
   if ($("#talk").dataset.state !== "speaking") return;  // stopped by a tap
   if (talk.handsfree && isTalkView()) listen(); else setOrb("idle");
 }
@@ -427,13 +437,42 @@ async function ask(text, voiceLang) {
 function stopTalk() {
   if (talk.rec) { try { talk.rec.abort(); } catch (_) {} talk.rec = null; }
   if ("speechSynthesis" in window) speechSynthesis.cancel();
+  state.avatar?.stop();
   if ($("#talk").dataset.state !== "thinking") setOrb("idle");
+}
+
+// Speak a reply on the talk screen: through the 3D face when it's loaded, otherwise plain voice.
+function talkSpeak(text) {
+  if (state.avatar) return state.avatar.speak(speechChunks(text), (hindi) => (hindi ? hindiVoice() : bestVoice()));
+  return speak(text);
+}
+
+async function setupFace() {
+  if (localStorage.getItem("jarvis.face") === "off") return;
+  let mod;
+  try { mod = await import("/static/avatar.mjs"); } catch (e) { console.warn("3D face unavailable", e); return; }
+  if (!mod.JarvisAvatar.supported()) return;
+  const stage = $("#avatar-stage");
+  stage.hidden = false;
+  $("#talk").classList.add("has-face");
+  const avatar = new mod.JarvisAvatar($("#avatar"));
+  try {
+    await avatar.load((p) => { $("#avatar-pct").textContent = Math.round(p * 100) + "%"; });
+    $("#avatar-loading").remove();
+    state.avatar = avatar;
+    if (!isTalkView()) avatar.pause();
+    else avatar.greet();
+  } catch (e) {
+    console.warn("3D face failed to load", e);
+    stage.hidden = true;
+    $("#talk").classList.remove("has-face");
+  }
 }
 
 function onOrbTap() {
   const st = $("#talk").dataset.state;
   if (st === "listening") { talk.rec?.stop(); return; }
-  if (st === "speaking") { speechSynthesis.cancel(); setOrb("idle"); return; }
+  if (st === "speaking") { speechSynthesis.cancel(); state.avatar?.stop(); setOrb("idle"); return; }
   if (st === "thinking") return;
   listen();
 }
@@ -445,6 +484,8 @@ function showTalkForm() {
 
 function setupTalk() {
   $("#orb").onclick = onOrbTap;
+  $("#avatar-stage").onclick = onOrbTap;
+  $("#avatar-stage").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOrbTap(); } };
   $("#orb").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOrbTap(); } };
   $("#view-toggle").onclick = () => setView(isTalkView() ? "chat" : "talk");
   $("#talk-type").onclick = () => { const f = $("#talk-form"); f.hidden ? showTalkForm() : (f.hidden = true); };
@@ -460,9 +501,10 @@ function setupTalk() {
   hf.hidden = !speechSupported();
   hf.onclick = () => { talk.handsfree = !talk.handsfree; hf.setAttribute("aria-pressed", String(talk.handsfree)); localStorage.setItem("jarvis.handsfree", talk.handsfree ? "1" : "0"); };
   setOrb("idle");
+  const tapWhat = localStorage.getItem("jarvis.face") === "off" ? "the orb" : "Jarvis";
   const name = state.config?.user_name && state.config.user_name !== "there" ? ` ${state.config.user_name}` : "";
   $("#talk-caption .jarvis").classList.add("greet");
-  $("#talk-caption .jarvis").textContent = `Hi${name}. ${speechSupported() ? "Tap the orb and tell me what's on your mind." : "Tap the orb and type what's on your mind."}`;
+  $("#talk-caption .jarvis").textContent = `Hi${name}. ${speechSupported() ? `Tap ${tapWhat} and tell me what's on your mind.` : `Tap ${tapWhat} and type what's on your mind.`}`;
   const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
   const phone = matchMedia("(pointer: coarse)").matches && innerWidth < 760;
   setView(localStorage.getItem("jarvis.view") || (standalone || phone ? "talk" : "chat"));
@@ -518,6 +560,7 @@ async function boot() {
   setupMic();
   setupTalk();
   setupInstall();
+  setupFace();
   if (state.config.auth) {
     $("#logout").hidden = false;
     $("#logout").onclick = async () => { await fetch("/api/logout", { method: "POST" }); location.href = "/login"; };

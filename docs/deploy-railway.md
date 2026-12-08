@@ -31,6 +31,9 @@ Service → **Variables**:
 | `JARVIS_SECRET` | any long random string (e.g. from a password manager) |
 | `JARVIS_USER_NAME` | `Sharad` |
 
+Recommended for the talking face: `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` (free tier; see
+"Natural voice and accurate lip-sync" in the README).
+
 Optional: `JARVIS_EFFORT` (`medium` by default), `JARVIS_MODEL`, `JARVIS_TIMEZONE`, `JARVIS_CURRENCY`.
 
 ## 4. Attach storage (important)

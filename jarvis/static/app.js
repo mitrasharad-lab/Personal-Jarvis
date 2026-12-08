@@ -148,7 +148,7 @@ async function send(override, hooks = {}) {
   try {
     const res = await fetch(`/api/conversations/${state.conv.id}/chat`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: text, mode: $("#mode").value }),
+      body: JSON.stringify({ message: text, mode: $("#mode").value, voice_lang: hooks.voiceLang || null }),
     });
     if (res.status === 401) { location.href = "/login"; return; }
     if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
@@ -209,6 +209,27 @@ function voiceScore(v) {
   if (v.localService) score += 2;
   return score;
 }
+const HINDI_FEMALE = /swara|lekha|kalpana|aditi|kajal|google हिन्दी|google hindi|female/i;
+const HINDI_MALE = /madhur|hemant|aarav|male/i;
+function hindiVoice() {
+  const saved = localStorage.getItem(VOICE_KEY + ".hi");
+  const all = voices();
+  if (saved) { const v = all.find((x) => x.voiceURI === saved); if (v) return v; }
+  const score = (v) => {
+    if (!/^hi[-_]IN/i.test(v.lang)) return -1;
+    let n = 10;
+    if (HINDI_FEMALE.test(v.name) && !HINDI_MALE.test(v.name.replace(/female/ig, ""))) n += 50;
+    if (HINDI_MALE.test(v.name.replace(/female/ig, ""))) n -= 30;
+    if (/natural|neural|enhanced|premium|online/i.test(v.name)) n += 10;
+    return n;
+  };
+  return all.map((v) => [score(v), v]).filter(([n]) => n >= 0).sort((a, b) => b[0] - a[0])[0]?.[1] || null;
+}
+function isHindi(text) {
+  const deva = (text.match(/[\u0900-\u097F]/g) || []).length;
+  const latin = (text.match(/[A-Za-z]/g) || []).length;
+  return deva > 0 && deva >= latin * 0.5;
+}
 function bestVoice() {
   const all = voices();
   const saved = localStorage.getItem(VOICE_KEY);
@@ -227,13 +248,16 @@ function speechChunks(text) {
 function speak(text) {
   if (!("speechSynthesis" in window)) return Promise.resolve();
   speechSynthesis.cancel();
-  const voice = bestVoice();
+  const enVoice = bestVoice();
+  const hiVoice = hindiVoice();
   const chunks = speechChunks(text);
   if (!chunks.length) return Promise.resolve();
   return new Promise((resolve) => {
     chunks.forEach((chunk, i) => {
       const u = new SpeechSynthesisUtterance(chunk);
-      if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = "en-IN";
+      const hindi = isHindi(chunk);
+      const voice = hindi ? hiVoice : enVoice;
+      if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = hindi ? "hi-IN" : "en-IN";
       u.rate = 1; u.pitch = 1.05;
       if (i === chunks.length - 1) { u.onend = resolve; u.onerror = resolve; }
       speechSynthesis.speak(u);
@@ -262,8 +286,18 @@ function voicePanel(bodyEl) {
   sel.onchange = () => { if (sel.value) localStorage.setItem(VOICE_KEY, sel.value); else localStorage.removeItem(VOICE_KEY); note(); };
   bodyEl.querySelector("#voice-test").onclick = () => speak(`Hi${state.config?.user_name && state.config.user_name !== "there" ? " " + state.config.user_name : ""}, this is Jarvis. How is your day going?`);
   note();
+  const hiAll = voices().filter((v) => /^hi[-_]IN/i.test(v.lang));
+  const hiRow = document.createElement("div");
+  hiRow.innerHTML = `<p class="sub">Voice for Hindi replies</p><div class="row"><select id="voice-select-hi" class="grow"></select><button id="voice-test-hi">Test</button></div>`;
+  bodyEl.appendChild(hiRow);
+  const hsel = hiRow.querySelector("select");
+  const hauto = document.createElement("option"); hauto.value = ""; hauto.textContent = hiAll.length ? "Automatic (female Hindi)" : "No Hindi voice on this device"; hsel.appendChild(hauto);
+  hiAll.forEach((v) => { const o = document.createElement("option"); o.value = v.voiceURI; o.textContent = `${v.name} (${v.lang})`; hsel.appendChild(o); });
+  hsel.value = localStorage.getItem(VOICE_KEY + ".hi") || "";
+  hsel.onchange = () => { if (hsel.value) localStorage.setItem(VOICE_KEY + ".hi", hsel.value); else localStorage.removeItem(VOICE_KEY + ".hi"); };
+  hiRow.querySelector("button").onclick = () => speak("नमस्ते, मैं जार्विस हूँ। आज मैं आपकी क्या मदद कर सकती हूँ?");
   const tip = document.createElement("p"); tip.className = "sub";
-  tip.textContent = "Tip: to add an Indian English voice, on iPhone go to Settings › Accessibility › Spoken Content › Voices › English › English (India); on Android, Settings › Text-to-speech › Google › Install voice data › English (India); on Windows, Settings › Time & language › Speech › Add voices › English (India). Microsoft Edge also offers the natural-sounding \"Neerja\" voice.";
+  tip.textContent = "Tip: to add an Indian English or Hindi voice, on iPhone go to Settings › Accessibility › Spoken Content › Voices › English › English (India), or Hindi; on Android, Settings › Text-to-speech › Google › Install voice data › English (India); on Windows, Settings › Time & language › Speech › Add voices › English (India). Microsoft Edge also offers the natural-sounding \"Neerja\" voice.";
   bodyEl.appendChild(tip);
 }
 
@@ -281,6 +315,7 @@ function setupMic() {
   rec.onend = () => mic.classList.remove("live");
   mic.onclick = () => {
     if (mic.classList.contains("live")) { rec.stop(); return; }
+    rec.lang = localStorage.getItem("jarvis.lang") || "en-IN";
     base = $("#input").value; mic.classList.add("live"); rec.start();
   };
 }
@@ -321,7 +356,7 @@ async function openPanel(kind) {
 }
 
 // ---------- talk screen: the orb ----------
-const talk = { rec: null, heard: "", handsfree: false };
+const talk = { rec: null, heard: "", handsfree: false, lang: localStorage.getItem("jarvis.lang") || "en-IN" };
 function setOrb(stateName, label) {
   $("#talk").dataset.state = stateName;
   $("#talk-status").textContent = label ?? {
@@ -348,7 +383,7 @@ function listen() {
   if (state.busy) return;
   speechSynthesis?.cancel();
   const rec = new SR();
-  rec.lang = "en-IN"; rec.interimResults = true; rec.continuous = false;
+  rec.lang = talk.lang; rec.interimResults = true; rec.continuous = false;
   talk.rec = rec; talk.heard = "";
   $("#talk-caption .you").textContent = ""; 
   rec.onresult = (e) => {
@@ -362,14 +397,14 @@ function listen() {
   rec.onend = () => {
     const text = talk.heard.trim();
     talk.rec = null;
-    if (text) ask(text);
+    if (text) ask(text, talk.lang);
     else if ($("#talk").dataset.state === "listening") setOrb("idle", talk.handsfree ? "Didn't catch that. Tap to talk." : undefined);
   };
   setOrb("listening");
   try { rec.start(); } catch (_) { setOrb("idle"); }
 }
 
-async function ask(text) {
+async function ask(text, voiceLang) {
   $("#talk-caption .you").textContent = text;
   const cap = $("#talk-caption .jarvis");
   cap.classList.remove("greet");
@@ -377,6 +412,7 @@ async function ask(text) {
   setOrb("thinking");
   const { reply, error } = await send(text, {
     quiet: true,
+    voiceLang,
     onText: (r) => { cap.innerHTML = markdown(r); $("#talk-caption").scrollTop = 1e6; },
     onStatus: (st) => setOrb("thinking", st),
   });
@@ -416,6 +452,11 @@ function setupTalk() {
   talk.handsfree = localStorage.getItem("jarvis.handsfree") === "1";
   const hf = $("#handsfree");
   hf.setAttribute("aria-pressed", String(talk.handsfree));
+  const lb = $("#talk-lang");
+  const showLang = () => { lb.textContent = talk.lang === "hi-IN" ? "हिंदी" : "English"; lb.title = "Language you speak in (tap to switch)"; };
+  showLang();
+  lb.hidden = !speechSupported();
+  lb.onclick = () => { talk.lang = talk.lang === "hi-IN" ? "en-IN" : "hi-IN"; localStorage.setItem("jarvis.lang", talk.lang); showLang(); };
   hf.hidden = !speechSupported();
   hf.onclick = () => { talk.handsfree = !talk.handsfree; hf.setAttribute("aria-pressed", String(talk.handsfree)); localStorage.setItem("jarvis.handsfree", talk.handsfree ? "1" : "0"); };
   setOrb("idle");

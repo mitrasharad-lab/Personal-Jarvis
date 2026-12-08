@@ -182,13 +182,82 @@ async function send() {
 }
 
 // ---------- voice ----------
+// Prefer a female Indian English voice. Browsers don't expose a voice's gender, so we go by
+// the names devices ship with (Windows/Edge: Neerja, Heera; Apple: Veena, Isha; Amazon/other:
+// Aditi, Raveena, Kajal), then any other Indian English voice that isn't a known male one,
+// then a female voice in another English accent. A voice you pick in the Voice panel wins.
+const FEMALE = /neerja|heera|veena|isha|aditi|raveena|kajal|swara|lekha|ananya|priya|sangeeta|kalpana|female|samantha|serena|karen|moira|tessa|kate|zira|aria|jenny|sonia|libby|natasha/i;
+const MALE = /ravi|rishi|prabhat|hemant|madhur|kunal|aarav|male|man\b|daniel|alex|fred|david|mark|guy|ryan|thomas|oliver/i;
+const VOICE_KEY = "jarvis.voice";
+
+function voices() { return "speechSynthesis" in window ? speechSynthesis.getVoices() : []; }
+function isIndianEnglish(v) { return /^en[-_]IN/i.test(v.lang) || /india/i.test(v.name) && /^en/i.test(v.lang); }
+function voiceScore(v) {
+  const female = FEMALE.test(v.name) && !/\bmale\b/i.test(v.name.replace(/female/ig, ""));
+  const male = MALE.test(v.name.replace(/female/ig, ""));
+  let score = 0;
+  if (isIndianEnglish(v)) score += 100;
+  else if (/^hi[-_]IN/i.test(v.lang)) score += 40;      // Hindi voices read English with an Indian accent
+  else if (/^en/i.test(v.lang)) score += 20;
+  else return -1;
+  if (female) score += 50;
+  if (male) score -= 60;
+  if (/natural|neural|enhanced|premium|online/i.test(v.name)) score += 10;  // better-sounding variants
+  if (v.localService) score += 2;
+  return score;
+}
+function bestVoice() {
+  const all = voices();
+  const saved = localStorage.getItem(VOICE_KEY);
+  if (saved) { const v = all.find((x) => x.voiceURI === saved); if (v) return v; }
+  return all.map((v) => [voiceScore(v), v]).filter(([s]) => s >= 0).sort((a, b) => b[0] - a[0])[0]?.[1] || null;
+}
+function speechChunks(text) {
+  const plain = text.replace(/```[\s\S]*?```/g, " ").replace(/https?:\/\/\S+/g, "").replace(/[#*`>|_\[\]()]/g, "").replace(/\s+/g, " ").trim();
+  // Short pieces avoid Chrome cutting off long speech and keep iOS responsive.
+  return plain.match(/[^.!?।]+[.!?।]*\s*/g)?.reduce((acc, s) => {
+    if (acc.length && (acc[acc.length - 1] + s).length < 220) acc[acc.length - 1] += s; else acc.push(s);
+    return acc;
+  }, []) || [];
+}
 function speak(text) {
   if (!("speechSynthesis" in window)) return;
-  const plain = text.replace(/[#*`>|_\[\]()]/g, "").replace(/https?:\/\/\S+/g, "");
-  const u = new SpeechSynthesisUtterance(plain);
-  u.lang = "en-IN";
-  speechSynthesis.cancel(); speechSynthesis.speak(u);
+  speechSynthesis.cancel();
+  const voice = bestVoice();
+  for (const chunk of speechChunks(text)) {
+    const u = new SpeechSynthesisUtterance(chunk);
+    if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = "en-IN";
+    u.rate = 1; u.pitch = 1.05;
+    speechSynthesis.speak(u);
+  }
 }
+if ("speechSynthesis" in window) { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = () => {}; }
+
+function voicePanel(bodyEl) {
+  const all = voices().filter((v) => voiceScore(v) >= 0).sort((a, b) => voiceScore(b) - voiceScore(a));
+  if (!all.length) { bodyEl.innerHTML = '<p class="sub">This browser has no voices for reading aloud.</p>'; return; }
+  const current = bestVoice();
+  bodyEl.innerHTML = `<p class="sub">Jarvis picks a female Indian English voice when your device has one. Choose another here; it's saved on this device.</p>
+    <div class="row"><select id="voice-select" class="grow"></select><button id="voice-test">Test</button></div>
+    <p class="sub" id="voice-note"></p>`;
+  const sel = bodyEl.querySelector("#voice-select");
+  const auto = document.createElement("option"); auto.value = ""; auto.textContent = "Automatic (female, Indian English)"; sel.appendChild(auto);
+  all.forEach((v) => { const o = document.createElement("option"); o.value = v.voiceURI; o.textContent = `${v.name} (${v.lang})`; sel.appendChild(o); });
+  sel.value = localStorage.getItem(VOICE_KEY) || "";
+  const note = () => {
+    const v = bestVoice();
+    bodyEl.querySelector("#voice-note").textContent = v ? `Using: ${v.name} (${v.lang})` : "Using the browser's default voice.";
+    if (v && !isIndianEnglish(v) && !localStorage.getItem(VOICE_KEY))
+      bodyEl.querySelector("#voice-note").textContent += " No Indian English voice is installed on this device; see the tip below.";
+  };
+  sel.onchange = () => { if (sel.value) localStorage.setItem(VOICE_KEY, sel.value); else localStorage.removeItem(VOICE_KEY); note(); };
+  bodyEl.querySelector("#voice-test").onclick = () => speak(`Hi${state.config?.user_name && state.config.user_name !== "there" ? " " + state.config.user_name : ""}, this is Jarvis. How is your day going?`);
+  note();
+  const tip = document.createElement("p"); tip.className = "sub";
+  tip.textContent = "Tip: to add an Indian English voice, on iPhone go to Settings › Accessibility › Spoken Content › Voices › English › English (India); on Android, Settings › Text-to-speech › Google › Install voice data › English (India); on Windows, Settings › Time & language › Speech › Add voices › English (India). Microsoft Edge also offers the natural-sounding \"Neerja\" voice.";
+  bodyEl.appendChild(tip);
+}
+
 function setupMic() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const mic = $("#mic");
@@ -223,6 +292,9 @@ async function openPanel(kind) {
       row.querySelector("button").onclick = async () => { await api(`/api/memories/${m.id}`, { method: "DELETE" }); row.remove(); };
       bodyEl.appendChild(row);
     });
+  } else if (kind === "voice") {
+    $("#panel-title").textContent = "Voice";
+    voicePanel(bodyEl);
   } else {
     $("#panel-title").textContent = "Goals";
     const goals = await api("/api/goals?status=all");

@@ -270,3 +270,12 @@ def test_speech_endpoints(settings, monkeypatch):
     assert len(calls) == 1  # cached
     assert "centralindia.api.cognitive.microsoft.com" in calls[0][0]
     assert "SECRETKEY123" not in client.get("/api/speech").text  # key never reaches the browser
+
+
+def test_static_module_types(settings):
+    jarvis, _ = make(settings, [])
+    client = TestClient(create_app(settings, jarvis))
+    for path, ctype in [("/static/avatar.mjs", "javascript"), ("/static/vendor/three/build/three.module.js", "javascript"),
+                        ("/static/avatar/jarvis.glb", "model/gltf-binary")]:
+        r = client.get(path)
+        assert r.status_code == 200 and ctype in r.headers["content-type"], (path, r.headers.get("content-type"))

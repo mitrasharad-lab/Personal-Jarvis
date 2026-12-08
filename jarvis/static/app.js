@@ -450,9 +450,10 @@ function talkSpeak(text) {
 
 async function setupFace() {
   if (localStorage.getItem("jarvis.face") === "off") return;
+  const faceNote = (msg) => { $("#talk-status").textContent = msg; console.warn(msg); };
   let mod;
-  try { mod = await import("/static/avatar.mjs"); } catch (e) { console.warn("3D face unavailable", e); return; }
-  if (!mod.JarvisAvatar.supported()) return;
+  try { mod = await import("/static/avatar.mjs"); } catch (e) { faceNote("Couldn't load the 3D face (" + (e.message || e) + "). Showing the orb."); return; }
+  if (!mod.JarvisAvatar.supported()) { faceNote("This browser has 3D graphics (WebGL 2) turned off, so Jarvis shows the orb. In Chrome, turn on Settings › System › Use graphics acceleration."); return; }
   const stage = $("#avatar-stage");
   stage.hidden = false;
   $("#talk").classList.add("has-face");
@@ -464,7 +465,7 @@ async function setupFace() {
     if (!isTalkView()) avatar.pause();
     else avatar.greet();
   } catch (e) {
-    console.warn("3D face failed to load", e);
+    faceNote("The 3D face failed to load (" + (e.message || e) + "). Showing the orb.");
     stage.hidden = true;
     $("#talk").classList.remove("has-face");
   }

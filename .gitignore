@@ -6,4 +6,4 @@ data/
 *.db
 .pytest_cache/
 *.egg-info/
-build/
+/build/

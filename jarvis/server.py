@@ -6,6 +6,7 @@ import base64
 import hashlib
 import hmac
 import json
+import mimetypes
 import os
 import secrets
 import time
@@ -25,6 +26,14 @@ from .db import Database
 from .prompts import DEFAULT_MODE, MODES
 
 STATIC = Path(__file__).parent / "static"
+
+# Slim container images ship without /etc/mime.types, and browsers refuse to run a JavaScript
+# module served with the wrong type, so register the types the app needs explicitly.
+for _ext, _type in {
+    ".mjs": "text/javascript", ".js": "text/javascript", ".glb": "model/gltf-binary",
+    ".webmanifest": "application/manifest+json", ".svg": "image/svg+xml", ".wasm": "application/wasm",
+}.items():
+    mimetypes.add_type(_type, _ext)
 COOKIE = "jarvis_session"
 COOKIE_MAX_AGE = 60 * 60 * 24 * 90  # stay signed in on each device for 90 days
 

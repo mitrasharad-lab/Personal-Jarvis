@@ -50,6 +50,9 @@ Run the server somewhere both devices can reach, then open its address on each d
 
 ### Option A: host it in the cloud (always on, recommended)
 
+**Step-by-step for Railway: [docs/deploy-railway.md](docs/deploy-railway.md)** (`railway.toml` is included).
+In general:
+
 Use any host that runs a Docker image with a persistent volume (Railway, Fly.io, Render, a small
 VPS, …). The included `Dockerfile` does the rest:
 

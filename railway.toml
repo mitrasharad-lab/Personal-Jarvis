@@ -1,0 +1,10 @@
+# Railway deploy settings. The persistent volume (mount path /data) is attached in the
+# Railway dashboard; see docs/deploy-railway.md.
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+healthcheckPath = "/healthz"
+healthcheckTimeout = 120
+restartPolicyType = "ON_FAILURE"

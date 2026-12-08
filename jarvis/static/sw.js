@@ -1,7 +1,7 @@
 // Minimal service worker so Jarvis can be installed as an app on phone and laptop.
 // Everything goes to the network (your data lives on the server); the app shell is
 // cached only so the app still opens and shows a clear message when you're offline.
-const SHELL = "jarvis-shell-v3";
+const SHELL = "jarvis-shell-v4";
 const ASSETS = ["/static/style.css", "/static/app.js", "/static/icon.svg", "/static/icon-192.png"];
 
 self.addEventListener("install", (e) => {

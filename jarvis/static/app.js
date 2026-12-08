@@ -126,13 +126,14 @@ async function newConversation() {
 }
 
 // ---------- chat ----------
-async function send() {
+// hooks (used by the talk screen): onText(replySoFar), onStatus(text), onError(text), quiet (don't auto-speak)
+async function send(override, hooks = {}) {
   const input = $("#input");
-  const text = input.value.trim();
-  if (!text || state.busy) return;
+  const text = (override ?? input.value).trim();
+  if (!text || state.busy) return { reply: "", error: "busy" };
   if (!state.conv) await newConversation();
   if ($(".empty")) $("#messages").innerHTML = "";
-  input.value = ""; autosize();
+  if (override === undefined) { input.value = ""; autosize(); }
   state.busy = true; $("#send").disabled = true;
 
   addMessage("user", text);
@@ -141,7 +142,8 @@ async function send() {
   const status = document.createElement("div");
   status.className = "status"; status.textContent = "Thinking…";
   el.appendChild(status);
-  let reply = "", activity = [];
+  let reply = "", activity = [], failed = "";
+  const fail = (msg) => { failed = msg; const e = document.createElement("div"); e.className = "error"; e.textContent = msg; el.appendChild(e); hooks.onError?.(msg); };
 
   try {
     const res = await fetch(`/api/conversations/${state.conv.id}/chat`, {
@@ -162,23 +164,24 @@ async function send() {
         const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
         if (!chunk.startsWith("data: ")) continue;
         const ev = JSON.parse(chunk.slice(6));
-        if (ev.type === "text") { reply += ev.text; body.innerHTML = markdown(reply); status.textContent = ""; scrollDown(); }
-        else if (ev.type === "status") status.textContent = ev.text;
+        if (ev.type === "text") { reply += ev.text; body.innerHTML = markdown(reply); status.textContent = ""; scrollDown(); hooks.onText?.(reply); }
+        else if (ev.type === "status") { status.textContent = ev.text; hooks.onStatus?.(ev.text); }
         else if (ev.type === "activity") { activity.push(ev.text); setChips(el, activity); }
         else if (ev.type === "retry") { reply = ""; body.innerHTML = ""; }
-        else if (ev.type === "error") { const e = document.createElement("div"); e.className = "error"; e.textContent = ev.text; el.appendChild(e); }
+        else if (ev.type === "error") fail(ev.text);
         else if (ev.type === "done") { state.conv.title = ev.title; state.conv.mode = $("#mode").value; $("#title").textContent = ev.title; }
       }
     }
   } catch (err) {
-    const e = document.createElement("div"); e.className = "error"; e.textContent = "Couldn't reach Jarvis: " + err.message; el.appendChild(e);
+    fail("Couldn't reach Jarvis: " + err.message);
   } finally {
     status.remove();
     state.busy = false; $("#send").disabled = false;
-    if (state.speak && reply) speak(reply);
+    if (state.speak && reply && !hooks.quiet) speak(reply);
     loadConversations();
-    input.focus();
+    if (!document.body.classList.contains("talk") && matchMedia("(pointer: fine)").matches) input.focus();
   }
+  return { reply, error: failed };
 }
 
 // ---------- voice ----------
@@ -220,16 +223,22 @@ function speechChunks(text) {
     return acc;
   }, []) || [];
 }
+// Speaks text; resolves when it finishes (or is stopped).
 function speak(text) {
-  if (!("speechSynthesis" in window)) return;
+  if (!("speechSynthesis" in window)) return Promise.resolve();
   speechSynthesis.cancel();
   const voice = bestVoice();
-  for (const chunk of speechChunks(text)) {
-    const u = new SpeechSynthesisUtterance(chunk);
-    if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = "en-IN";
-    u.rate = 1; u.pitch = 1.05;
-    speechSynthesis.speak(u);
-  }
+  const chunks = speechChunks(text);
+  if (!chunks.length) return Promise.resolve();
+  return new Promise((resolve) => {
+    chunks.forEach((chunk, i) => {
+      const u = new SpeechSynthesisUtterance(chunk);
+      if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = "en-IN";
+      u.rate = 1; u.pitch = 1.05;
+      if (i === chunks.length - 1) { u.onend = resolve; u.onerror = resolve; }
+      speechSynthesis.speak(u);
+    });
+  });
 }
 if ("speechSynthesis" in window) { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = () => {}; }
 
@@ -311,6 +320,129 @@ async function openPanel(kind) {
   }
 }
 
+// ---------- talk screen: the orb ----------
+const talk = { rec: null, heard: "", handsfree: false };
+function setOrb(stateName, label) {
+  $("#talk").dataset.state = stateName;
+  $("#talk-status").textContent = label ?? {
+    idle: speechSupported() ? "Tap to talk" : "Tap to type",
+    listening: "Listening…", thinking: "Thinking…", speaking: "Speaking… tap to stop",
+  }[stateName];
+}
+function speechSupported() { return !!(window.SpeechRecognition || window.webkitSpeechRecognition); }
+function isTalkView() { return document.body.classList.contains("talk"); }
+
+function setView(view) {
+  const t = view === "talk";
+  document.body.classList.toggle("talk", t);
+  $("#talk").hidden = !t;
+  $("#view-toggle").textContent = t ? "💬" : "◉";
+  $("#view-toggle").title = t ? "Show the chat" : "Talk to Jarvis";
+  localStorage.setItem("jarvis.view", view);
+  if (!t) { stopTalk(); scrollDown(); }
+}
+
+function listen() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { showTalkForm(); return; }
+  if (state.busy) return;
+  speechSynthesis?.cancel();
+  const rec = new SR();
+  rec.lang = "en-IN"; rec.interimResults = true; rec.continuous = false;
+  talk.rec = rec; talk.heard = "";
+  $("#talk-caption .you").textContent = ""; 
+  rec.onresult = (e) => {
+    talk.heard = [...e.results].map((r) => r[0].transcript).join("");
+    $("#talk-caption .you").textContent = talk.heard;
+  };
+  rec.onerror = (e) => {
+    talk.rec = null;
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") { setOrb("idle", "Microphone blocked. Allow it in settings, or tap Type."); }
+  };
+  rec.onend = () => {
+    const text = talk.heard.trim();
+    talk.rec = null;
+    if (text) ask(text);
+    else if ($("#talk").dataset.state === "listening") setOrb("idle", talk.handsfree ? "Didn't catch that. Tap to talk." : undefined);
+  };
+  setOrb("listening");
+  try { rec.start(); } catch (_) { setOrb("idle"); }
+}
+
+async function ask(text) {
+  $("#talk-caption .you").textContent = text;
+  const cap = $("#talk-caption .jarvis");
+  cap.classList.remove("greet");
+  cap.innerHTML = "";
+  setOrb("thinking");
+  const { reply, error } = await send(text, {
+    quiet: true,
+    onText: (r) => { cap.innerHTML = markdown(r); $("#talk-caption").scrollTop = 1e6; },
+    onStatus: (st) => setOrb("thinking", st),
+  });
+  if (error && !reply) { setOrb("idle", error === "busy" ? "One moment…" : error); return; }
+  if (!isTalkView()) return;
+  setOrb("speaking");
+  await speak(reply);
+  if ($("#talk").dataset.state !== "speaking") return;  // stopped by a tap
+  if (talk.handsfree && isTalkView()) listen(); else setOrb("idle");
+}
+
+function stopTalk() {
+  if (talk.rec) { try { talk.rec.abort(); } catch (_) {} talk.rec = null; }
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+  if ($("#talk").dataset.state !== "thinking") setOrb("idle");
+}
+
+function onOrbTap() {
+  const st = $("#talk").dataset.state;
+  if (st === "listening") { talk.rec?.stop(); return; }
+  if (st === "speaking") { speechSynthesis.cancel(); setOrb("idle"); return; }
+  if (st === "thinking") return;
+  listen();
+}
+
+function showTalkForm() {
+  $("#talk-form").hidden = false;
+  $("#talk-input").focus();
+}
+
+function setupTalk() {
+  $("#orb").onclick = onOrbTap;
+  $("#orb").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOrbTap(); } };
+  $("#view-toggle").onclick = () => setView(isTalkView() ? "chat" : "talk");
+  $("#talk-type").onclick = () => { const f = $("#talk-form"); f.hidden ? showTalkForm() : (f.hidden = true); };
+  $("#talk-form").onsubmit = (e) => { e.preventDefault(); const v = $("#talk-input").value.trim(); if (!v) return; $("#talk-input").value = ""; ask(v); };
+  talk.handsfree = localStorage.getItem("jarvis.handsfree") === "1";
+  const hf = $("#handsfree");
+  hf.setAttribute("aria-pressed", String(talk.handsfree));
+  hf.hidden = !speechSupported();
+  hf.onclick = () => { talk.handsfree = !talk.handsfree; hf.setAttribute("aria-pressed", String(talk.handsfree)); localStorage.setItem("jarvis.handsfree", talk.handsfree ? "1" : "0"); };
+  setOrb("idle");
+  const name = state.config?.user_name && state.config.user_name !== "there" ? ` ${state.config.user_name}` : "";
+  $("#talk-caption .jarvis").classList.add("greet");
+  $("#talk-caption .jarvis").textContent = `Hi${name}. ${speechSupported() ? "Tap the orb and tell me what's on your mind." : "Tap the orb and type what's on your mind."}`;
+  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  const phone = matchMedia("(pointer: coarse)").matches && innerWidth < 760;
+  setView(localStorage.getItem("jarvis.view") || (standalone || phone ? "talk" : "chat"));
+}
+
+// ---------- install as an app ----------
+let installEvent = null;
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvent = e; $("#install").hidden = false; });
+window.addEventListener("appinstalled", () => { $("#install").hidden = true; installEvent = null; });
+function setupInstall() {
+  $("#install").onclick = async () => { if (!installEvent) return; installEvent.prompt(); await installEvent.userChoice; installEvent = null; $("#install").hidden = true; };
+  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (ios && !standalone && localStorage.getItem("jarvis.iosHint") !== "done") {
+    const hint = $("#install-hint");
+    hint.innerHTML = 'Make Jarvis an app: tap <b>Share</b> <span aria-hidden="true">⬆︎</span> then <b>Add to Home Screen</b>.<button type="button">Got it</button>';
+    hint.hidden = false;
+    hint.querySelector("button").onclick = () => { hint.hidden = true; localStorage.setItem("jarvis.iosHint", "done"); };
+  }
+}
+
 // ---------- cross-device refresh ----------
 async function refresh() {
   if (state.busy) return;
@@ -343,6 +475,8 @@ async function boot() {
   $("#panel-close").onclick = () => ($("#panel").hidden = true);
   $("#panel").onclick = (e) => { if (e.target.id === "panel") $("#panel").hidden = true; };
   setupMic();
+  setupTalk();
+  setupInstall();
   if (state.config.auth) {
     $("#logout").hidden = false;
     $("#logout").onclick = async () => { await fetch("/api/logout", { method: "POST" }); location.href = "/login"; };

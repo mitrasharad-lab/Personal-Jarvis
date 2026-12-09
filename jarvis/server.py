@@ -34,6 +34,19 @@ for _ext, _type in {
     ".webmanifest": "application/manifest+json", ".svg": "image/svg+xml", ".wasm": "application/wasm",
 }.items():
     mimetypes.add_type(_type, _ext)
+
+
+def _build_version() -> str:
+    """A short hash of the app's own files, so every device can tell when a new version is deployed."""
+    h = hashlib.sha256()
+    for f in sorted(STATIC.rglob("*")):
+        if f.is_file() and "vendor" not in f.parts and f.suffix != ".glb":
+            h.update(f.relative_to(STATIC).as_posix().encode())
+            h.update(f.read_bytes())
+    return h.hexdigest()[:12]
+
+
+BUILD = _build_version()
 COOKIE = "jarvis_session"
 COOKIE_MAX_AGE = 60 * 60 * 24 * 90  # stay signed in on each device for 90 days
 
@@ -133,6 +146,21 @@ def create_app(settings: Settings | None = None, jarvis: Jarvis | None = None) -
     @app.get("/sw.js")
     def service_worker() -> FileResponse:
         return FileResponse(STATIC / "sw.js", media_type="text/javascript")
+
+    @app.get("/api/version")
+    def version() -> JSONResponse:
+        return JSONResponse({"version": BUILD}, headers={"Cache-Control": "no-store"})
+
+    @app.middleware("http")
+    async def cache_headers(request: Request, call_next):  # type: ignore[no-untyped-def]
+        res = await call_next(request)
+        path = request.url.path
+        if path.startswith(("/static/vendor/", "/static/avatar/")):
+            res.headers.setdefault("Cache-Control", "public, max-age=86400")
+        elif path.startswith("/static/") or path in ("/", "/login", "/sw.js", "/manifest.webmanifest"):
+            # always check with the server (cheap: unchanged files come back as 304)
+            res.headers["Cache-Control"] = "no-cache"
+        return res
 
     @app.get("/healthz")
     def health() -> dict[str, str]:

@@ -346,6 +346,9 @@ async function openPanel(kind) {
   } else if (kind === "voice") {
     $("#panel-title").textContent = "Voice";
     voicePanel(bodyEl);
+  } else if (kind === "history") {
+    $("#panel-title").textContent = "Past Claude chats";
+    historyPanel(bodyEl);
   } else {
     $("#panel-title").textContent = "Goals";
     const goals = await api("/api/goals?status=all");
@@ -360,6 +363,98 @@ async function openPanel(kind) {
       bodyEl.appendChild(row);
     });
   }
+}
+
+// ---------- importing past Claude conversations ----------
+let historyTimer = null;
+const NOTE_LABELS = {
+  profile: "Your profile", conversations: "Every conversation, by month", career: "Career and work",
+  finance: "Money and finance", business: "Business and ventures", health: "Health, fitness and wellbeing",
+  personal: "Personal life, family and relationships", learning: "Learning and skills",
+  tech: "Tech, coding and projects", creative: "Writing and creative work", other: "Everything else",
+};
+function noteLabel(name) {
+  const base = name.replace("topics/", "").replace(".md", "");
+  return NOTE_LABELS[base] || base;
+}
+
+async function historyPanel(bodyEl) {
+  clearTimeout(historyTimer);
+  if ($("#panel").hidden) return;
+  const st = await api("/api/import");
+  bodyEl.innerHTML = "";
+  const box = document.createElement("div"); box.className = "import";
+  const p = (html) => { const el = document.createElement("p"); el.innerHTML = html; box.appendChild(el); return el; };
+
+  if (st.state === "running") {
+    const pr = st.progress || {};
+    p(`<b>Importing…</b> ${esc(pr.stage || "")} ${pr.total ? `(${pr.done} of ${pr.total})` : ""}`);
+    const bar = document.createElement("div"); bar.className = "bar";
+    bar.innerHTML = `<i style="width:${pr.total ? Math.max(3, Math.round(100 * pr.done / pr.total)) : 3}%"></i>`;
+    box.appendChild(bar);
+    p('<span class="sub">A big history takes a while. You can close this and keep talking to Jarvis.</span>');
+    historyTimer = setTimeout(() => historyPanel(bodyEl), 4000);
+  } else if (st.state === "ready" && st.estimate) {
+    const e = st.estimate;
+    p(`Found <b>${e.conversations}</b> conversations (${e.messages} messages) from ${esc(e.first_date)} to ${esc(e.last_date)}.`
+      + (e.extra_sources?.length ? `<br><span class="sub">Also: ${esc(e.extra_sources.join(", "))}</span>` : ""));
+    if (st.error) p(`<span class="err">${esc(st.error)}</span>`);
+    p(`Summarising them uses your Claude API credit: roughly <b>$${e.est_cost_usd}</b>, once.`);
+    const go = document.createElement("button"); go.className = "primary"; go.textContent = "Start import";
+    go.onclick = async () => { go.disabled = true; await api("/api/import/start", { method: "POST" }); historyPanel(bodyEl); };
+    box.appendChild(go);
+  } else {
+    if (st.state === "done" && st.result) {
+      const r = st.result;
+      p(`<b>Imported ${r.conversations} conversations.</b> Jarvis now remembers ${r.memories} key facts`
+        + (r.goals_added ? ` and is tracking ${r.goals_added} goals from them` : "") + ", and can look up the notes below.");
+    } else if (st.state === "error") {
+      p(`<span class="err">${esc(st.error || "The import failed.")}</span>`);
+    } else {
+      p("Bring in everything you have talked about with Claude, so you don't have to repeat yourself. Jarvis turns it into notes by topic and remembers the key facts.");
+    }
+    p('<span class="sub">On claude.ai, open Settings → Privacy → <b>Export data</b>. You get an email with a download link for a .zip. Download it, then choose it here.</span>');
+    const label = document.createElement("label"); label.className = "file primary";
+    label.innerHTML = '<input type="file" accept=".zip,.json,application/zip,application/json" hidden><span></span>';
+    label.querySelector("span").textContent = st.state === "done" ? "Import a newer export" : "Choose the export .zip";
+    const status = document.createElement("p"); status.className = "sub";
+    label.querySelector("input").onchange = async (ev) => {
+      const file = ev.target.files[0]; if (!file) return;
+      status.textContent = `Uploading ${file.name} (${(file.size / 1048576).toFixed(1)} MB)…`;
+      try {
+        const res = await fetch("/api/import/upload", { method: "POST", body: file, headers: { "Content-Type": "application/octet-stream" } });
+        if (res.status === 401) { location.href = "/login"; return; }
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText);
+        historyPanel(bodyEl);
+      } catch (err) { status.textContent = "Upload failed: " + err.message; }
+    };
+    box.appendChild(label); box.appendChild(status);
+  }
+  bodyEl.appendChild(box);
+
+  if (st.notes?.length) {
+    const head = document.createElement("div"); head.className = "notes-head";
+    head.innerHTML = '<h3>Your notes</h3><a href="/api/notes.zip" download>Download all (.zip)</a>';
+    bodyEl.appendChild(head);
+    st.notes.filter((n) => n !== "README.md").forEach((name) => {
+      const row = document.createElement("div"); row.className = "row note";
+      row.innerHTML = '<div class="grow"><div class="t"></div></div><span class="sub">Open ›</span>';
+      row.querySelector(".t").textContent = noteLabel(name);
+      row.onclick = () => openNote(bodyEl, name);
+      bodyEl.appendChild(row);
+    });
+  }
+}
+
+async function openNote(bodyEl, name) {
+  clearTimeout(historyTimer);
+  const res = await fetch(`/api/notes/${encodeURI(name)}`);
+  const text = await res.text();
+  bodyEl.innerHTML = "";
+  const back = document.createElement("button"); back.textContent = "‹ Back"; back.onclick = () => historyPanel(bodyEl);
+  const doc = document.createElement("div"); doc.className = "msg note-doc";
+  doc.innerHTML = `<div class="body">${markdown(text)}</div>`;
+  bodyEl.appendChild(back); bodyEl.appendChild(doc);
 }
 
 // ---------- talk screen: the orb ----------

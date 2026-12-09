@@ -7,3 +7,7 @@ data/
 .pytest_cache/
 *.egg-info/
 /build/
+# Personal data: claude.ai exports and the notes made from them
+claude-history/
+conversations.json
+*export*.zip

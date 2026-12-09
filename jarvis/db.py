@@ -92,6 +92,9 @@ class Database:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.executescript(SCHEMA)
+        cols = {r[1] for r in self._conn.execute("PRAGMA table_info(memories)")}
+        if "source" not in cols:  # added with the Claude history import; NULL = saved by Jarvis in chat
+            self._conn.execute("ALTER TABLE memories ADD COLUMN source TEXT")
         self._conn.commit()
 
     @contextmanager
@@ -189,6 +192,17 @@ class Database:
                 (category, content, importance, ts, ts),
             )
             return int(cur.lastrowid)
+
+    def replace_source_memories(self, source: str, rows: list[tuple[str, str, int]]) -> None:
+        """Swap every memory from one import source for a new set, in one transaction."""
+        ts = now_iso()
+        with self.tx() as c:
+            c.execute("DELETE FROM memories WHERE source = ?", (source,))
+            c.executemany(
+                "INSERT INTO memories (category, content, importance, created_at, updated_at, source)"
+                " VALUES (?,?,?,?,?,?)",
+                [(cat, content, imp, ts, ts, source) for cat, content, imp in rows],
+            )
 
     def update_memory(self, memory_id: int, content: str) -> bool:
         with self.tx() as c:

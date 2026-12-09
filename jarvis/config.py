@@ -34,6 +34,12 @@ class Settings:
     azure_voice_en: str = "en-IN-NeerjaNeural"
     azure_voice_hi: str = "hi-IN-SwaraNeural"
     max_tool_rounds: int = 12
+    notes_dir: Path | None = None
+
+    @property
+    def import_dir(self) -> Path:
+        """Where imported Claude history notes live: next to the database (on Railway, the /data volume)."""
+        return self.notes_dir or self.db_path.parent / "claude-history"
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -55,4 +61,5 @@ class Settings:
             azure_speech_region=os.getenv("AZURE_SPEECH_REGION", "").strip(),
             azure_voice_en=os.getenv("JARVIS_VOICE_EN", "").strip() or "en-IN-NeerjaNeural",
             azure_voice_hi=os.getenv("JARVIS_VOICE_HI", "").strip() or "hi-IN-SwaraNeural",
+            notes_dir=Path(os.environ["JARVIS_NOTES_DIR"]) if os.getenv("JARVIS_NOTES_DIR", "").strip() else None,
         )

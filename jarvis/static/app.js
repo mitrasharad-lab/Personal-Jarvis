@@ -368,6 +368,8 @@ const talk = { rec: null, heard: "", handsfree: false, lang: localStorage.getIte
 function setOrb(stateName, label) {
   $("#talk").dataset.state = stateName;
   state.avatar?.setState(stateName);
+  state.scene?.setState(stateName);
+  state.hud?.setState(stateName);
   $("#talk-status").textContent = label ?? {
     idle: speechSupported() ? "Tap to talk" : "Tap to type",
     listening: "Listening…", thinking: "Thinking…", speaking: "Speaking… tap to stop",
@@ -383,8 +385,8 @@ function setView(view) {
   $("#view-toggle").textContent = t ? "💬 Chat" : "◉ Talk";
   $("#view-toggle").title = t ? "Show the chat" : "Talk to Jarvis";
   localStorage.setItem(VIEW_KEY, view);
-  if (!t) { stopTalk(); scrollDown(); state.avatar?.pause(); }
-  else state.avatar?.resume();
+  if (!t) { stopTalk(); scrollDown(); state.avatar?.pause(); state.scene?.stop(); }
+  else { state.avatar?.resume(); state.scene?.resize(); state.scene?.start(); }
 }
 
 function listen() {
@@ -484,6 +486,16 @@ function showTalkForm() {
   $("#talk-input").focus();
 }
 
+async function setupScene() {
+  try {
+    const mod = await import("/static/scifi.mjs");
+    state.hud = mod.mountHud($("#talk"), () => { const o = $("#mode").selectedOptions[0]; return o ? o.textContent : "Jarvis"; });
+    state.scene = new mod.SciFiScene($("#talk"));
+    $("#talk").classList.add("scifi");
+    if (isTalkView()) state.scene.start();
+  } catch (e) { console.warn("sci-fi backdrop unavailable", e); }
+}
+
 function setupTalk() {
   $("#orb").onclick = onOrbTap;
   $("#avatar-stage").onclick = onOrbTap;
@@ -560,6 +572,7 @@ async function boot() {
   $("#panel").onclick = (e) => { if (e.target.id === "panel") $("#panel").hidden = true; };
   setupMic();
   setupTalk();
+  setupScene();
   setupInstall();
   setupFace();
   if (state.config.auth) {

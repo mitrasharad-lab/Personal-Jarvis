@@ -160,3 +160,47 @@ body.talk #speak { display: none; }
 
 #view-toggle { white-space: nowrap; }
 @media (min-width: 900px) { #avatar-stage { width: min(760px, 100%); max-height: 68vh; } }
+
+/* ---------- sci-fi command deck backdrop ---------- */
+#talk.scifi { position: relative; background: #02040b; }
+#talk.scifi > * { position: relative; z-index: 1; }
+#talk.scifi > #scifi-canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
+#talk.scifi > #hud { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+#talk.scifi #avatar-stage { background: transparent; box-shadow: none; border-radius: 0; overflow: visible; }
+#talk.scifi #avatar-stage::before, #talk.scifi #avatar-stage::after { content: ""; position: absolute; width: 34px; height: 34px; pointer-events: none;
+  border: 2px solid rgba(120,210,255,.7); filter: drop-shadow(0 0 6px rgba(94,194,255,.8)); transition: border-color .4s; }
+#talk.scifi #avatar-stage::before { left: 6px; top: 6px; border-right: 0; border-bottom: 0; }
+#talk.scifi #avatar-stage::after { right: 6px; bottom: 6px; border-left: 0; border-top: 0; }
+#talk.scifi[data-state="listening"] #avatar-stage::before, #talk.scifi[data-state="listening"] #avatar-stage::after { border-color: rgba(110,240,210,.9); }
+#talk.scifi[data-state] #avatar-stage { box-shadow: none; }
+#talk.scifi .holo { display: none; }
+#talk.scifi #talk-status { color: #8fd6ff; text-transform: uppercase; letter-spacing: .18em; font-size: 12px; font-family: ui-monospace, "SF Mono", Menlo, monospace; text-shadow: 0 0 8px rgba(94,194,255,.8); }
+#talk.scifi #talk-caption { background: linear-gradient(180deg, rgba(6,22,42,.72), rgba(4,12,26,.72)); border: 1px solid rgba(94,194,255,.28);
+  border-radius: 14px; padding: 12px 16px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); box-shadow: 0 0 24px rgba(30,140,220,.18), inset 0 1px 0 rgba(140,220,255,.15); }
+#talk.scifi #talk-caption:has(.you:empty):has(.jarvis:empty) { display: none; }
+#talk.scifi .talk-bar button { background: rgba(6,22,42,.7); border: 1px solid rgba(94,194,255,.35); color: #cfeeff; letter-spacing: .04em;
+  backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); box-shadow: 0 0 12px rgba(30,140,220,.15); }
+#talk.scifi .talk-bar button[aria-pressed="true"] { border-color: rgba(110,240,210,.8); color: #bff8ea; box-shadow: 0 0 14px rgba(110,240,210,.35); }
+#talk.scifi #talk-input { background: rgba(6,22,42,.8); border-color: rgba(94,194,255,.35); }
+
+.hud-panel { position: absolute; padding: 8px 12px; min-width: 120px; font-family: ui-monospace, "SF Mono", Menlo, monospace; color: #9fdcff;
+  border: 1px solid rgba(94,194,255,.3); background: linear-gradient(135deg, rgba(10,40,70,.45), rgba(4,14,28,.25));
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px)); text-shadow: 0 0 6px rgba(94,194,255,.6); }
+.hud-k { font-size: 10px; letter-spacing: .2em; opacity: .7; }
+.hud-v { font-size: 14px; letter-spacing: .12em; margin-top: 2px; }
+.hud-panel.tl { left: 14px; top: 12px; } .hud-panel.tr { right: 14px; top: 12px; text-align: right; }
+.hud-panel.bl { left: 14px; bottom: 90px; } .hud-panel.br { right: 14px; bottom: 90px; text-align: right; }
+.hud-bar { height: 3px; margin-top: 6px; background: rgba(94,194,255,.15); overflow: hidden; }
+.hud-bar i { display: block; height: 100%; width: 40%; background: #5ec2ff; box-shadow: 0 0 8px #5ec2ff; animation: hudscan 2.4s ease-in-out infinite; }
+#hud[data-state="thinking"] .hud-bar i { animation-duration: .8s; }
+@keyframes hudscan { 0% { transform: translateX(-100%); } 100% { transform: translateX(260%); } }
+.hud-wave { display: flex; gap: 2px; align-items: flex-end; height: 16px; margin-top: 6px; }
+.hud-wave i { width: 3px; height: 20%; background: #5ec2ff; opacity: .7; }
+#hud[data-state="speaking"] .hud-wave i, #hud[data-state="listening"] .hud-wave i { animation: hudwave .7s ease-in-out infinite alternate; }
+.hud-wave i:nth-child(3n) { animation-delay: -.2s !important; } .hud-wave i:nth-child(3n+1) { animation-delay: -.45s !important; } .hud-wave i:nth-child(4n) { animation-delay: -.1s !important; }
+@keyframes hudwave { from { height: 15%; } to { height: 100%; } }
+#hud[data-state="listening"] .hud-panel { border-color: rgba(110,240,210,.45); color: #a8f5e2; }
+@media (max-width: 899px) { .hud-panel.bl, .hud-panel.br { display: none; } .hud-panel { min-width: 0; padding: 5px 9px; } .hud-v { font-size: 12px; } }
+@media (max-width: 420px) { .hud-panel.tl .hud-bar { display: none; } }
+@media (prefers-reduced-motion: reduce) { .hud-bar i, .hud-wave i { animation: none !important; } }
+#talk.scifi #avatar { -webkit-mask-image: linear-gradient(180deg, #000 72%, transparent 98%); mask-image: linear-gradient(180deg, #000 72%, transparent 98%); }

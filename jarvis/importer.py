@@ -225,78 +225,162 @@ def _memory_item(data: Any) -> Item | None:
                 text=_clip_middle("\n\n".join(texts), CONVERSATION_CHARS))
 
 
-def load_export(source: Path | str | bytes, user: str = "User") -> Export:
-    """Read a claude.ai export from a .zip, a conversations.json, a folder, or raw bytes of either."""
-    files: dict[str, bytes] = {}
+class ManifestError(ValueError):
+    """The user uploaded the export's list of download links instead of the data."""
+
+
+MANIFEST_HELP = (
+    "This is the export's list of downloads (the manifest), not your data. Open it and download "
+    "conversations-000.zip (your chats), projects-000.zip and memories-000.zip from the links in it "
+    "(they expire 24 hours after the export), then upload those .zip files here. You can choose several at once."
+)
+
+
+def _json_docs(name: str, raw: bytes) -> list[tuple[str, Any]]:
+    """Parse a .json or .jsonl file into (file name, value) pairs; unreadable files are skipped."""
+    text = raw.decode("utf-8-sig", errors="replace").strip()
+    if not text:
+        return []
+    try:
+        return [(name, json.loads(text))]
+    except json.JSONDecodeError:
+        pass
+    docs = []
+    for line in text.splitlines():  # JSON Lines
+        line = line.strip()
+        if line:
+            try:
+                docs.append((name, json.loads(line)))
+            except json.JSONDecodeError:
+                return []
+    return docs
+
+
+def _source_docs(source: Path | str | bytes) -> list[tuple[str, Any]]:
+    docs: list[tuple[str, Any]] = []
     if isinstance(source, (bytes, bytearray)):
         raw = bytes(source)
         if raw[:2] == b"PK":
-            files = _zip_files(io.BytesIO(raw))
-        else:
-            files = {"conversations.json": raw}
-    else:
-        path = Path(source)
-        if path.is_dir():
-            for name in ("conversations.json", "projects.json", "memories.json"):
-                if (path / name).exists():
-                    files[name] = (path / name).read_bytes()
-        elif zipfile.is_zipfile(path):
-            with path.open("rb") as fh:
-                files = _zip_files(fh)
-        else:
-            files = {"conversations.json": path.read_bytes()}
-
-    if "conversations.json" not in files:
-        raise ValueError("No conversations.json found. Upload the .zip from claude.ai's data export.")
-    try:
-        convs = json.loads(files["conversations.json"].decode("utf-8-sig"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as e:
-        raise ValueError(f"conversations.json is not valid JSON ({e}).") from e
-    if isinstance(convs, dict):
-        convs = convs.get("conversations") or []
-    if not isinstance(convs, list):
-        raise ValueError("conversations.json has an unexpected shape.")
-
-    export = Export()
-    for conv in convs:
-        if isinstance(conv, dict):
-            item = _conversation_item(conv, user)
-            if item:
-                export.items.append(item)
-    export.items.sort(key=lambda i: (i.date or "9999", i.title))
-
-    for name, maker in (("projects.json", _project_item), ("memories.json", None)):
-        if name not in files:
-            continue
-        try:
-            data = json.loads(files[name].decode("utf-8-sig"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            continue
-        if maker is None:
-            item = _memory_item(data)
-            if item:
-                export.items.insert(0, item)
-        else:
-            for p in data if isinstance(data, list) else []:
-                if isinstance(p, dict):
-                    item = maker(p)
-                    if item:
-                        export.items.append(item)
-    if not export.items:
-        raise ValueError("The export has no conversations with any text in them.")
-    return export
+            return _zip_docs(io.BytesIO(raw))
+        return _json_docs("upload.json", raw)
+    path = Path(source)
+    if path.is_dir():
+        for f in sorted(path.rglob("*")):
+            if f.suffix.lower() in (".json", ".jsonl") and f.is_file():
+                docs += _json_docs(f.name, f.read_bytes())
+        return docs
+    if zipfile.is_zipfile(path):
+        with path.open("rb") as fh:
+            return _zip_docs(fh)
+    return _json_docs(path.name, path.read_bytes())
 
 
-def _zip_files(fh: Any) -> dict[str, bytes]:
-    out: dict[str, bytes] = {}
+def _zip_docs(fh: Any, depth: int = 0) -> list[tuple[str, Any]]:
+    docs: list[tuple[str, Any]] = []
+    total = 0
     with zipfile.ZipFile(fh) as z:
         for info in z.infolist():
-            base = Path(info.filename).name
-            if base in ("conversations.json", "projects.json", "memories.json") and base not in out:
-                if info.file_size > 2_000_000_000:
-                    raise ValueError(f"{base} is too large.")
-                out[base] = z.read(info)
-    return out
+            name = info.filename
+            base = Path(name).name
+            if info.is_dir() or base.startswith(".") or "__MACOSX" in name:
+                continue
+            low = base.lower()
+            if not (low.endswith((".json", ".jsonl")) or (low.endswith(".zip") and depth == 0)):
+                continue
+            total += info.file_size
+            if total > 3_000_000_000:
+                raise ValueError("The export is too large to import in one go.")
+            data = z.read(info)
+            if low.endswith(".zip"):
+                docs += _zip_docs(io.BytesIO(data), depth + 1)
+            else:
+                docs += _json_docs(base, data)
+    return docs
+
+
+def _kind(name: str, value: Any) -> str:
+    """What one JSON value from the export holds."""
+    low = name.lower()
+    if isinstance(value, dict):
+        if "data_files" in value or ("export_url" in json.dumps(value)[:5000] and "total_files" in value):
+            return "manifest"
+        if "chat_messages" in value:
+            return "conversation"
+        if isinstance(value.get("conversations"), list):
+            return "conversations"
+        if "conversations_memory" in value or "project_memories" in value or low.startswith("memor"):
+            return "memory"
+        if "prompt_template" in value or "docs" in value or low.startswith("project"):
+            return "project"
+        return "other"
+    if isinstance(value, list):
+        sample = next((v for v in value if isinstance(v, dict)), None)
+        if sample is None:
+            return "memory" if low.startswith("memor") and value else "other"
+        if "chat_messages" in sample:
+            return "conversations"
+        if "conversations_memory" in sample or "project_memories" in sample or low.startswith("memor"):
+            return "memory"
+        if "prompt_template" in sample or "docs" in sample or low.startswith("project"):
+            return "projects"
+        return "other"
+    return "other"
+
+
+def load_export(source: Path | str | bytes | list, user: str = "User") -> Export:
+    """Read a claude.ai export: the single .zip of older exports, the per-category part zips of newer
+    ones (conversations-000.zip, projects-000.zip, memories-000.zip, ...), loose .json/.jsonl files,
+    a folder, or raw bytes of any of these. Several parts can be given at once as a list."""
+    sources = source if isinstance(source, list) else [source]
+    docs: list[tuple[str, Any]] = []
+    for s in sources:
+        docs += _source_docs(s)
+
+    kinds = [(_kind(n, v), v) for n, v in docs]
+    if kinds and all(k == "manifest" for k, _ in kinds):
+        raise ManifestError(MANIFEST_HELP)
+
+    export = Export()
+    seen: set[str] = set()
+
+    def add(item: Item | None) -> None:
+        if item and item.id not in seen:
+            seen.add(item.id)
+            export.items.append(item)
+
+    conv_items: list[Item] = []
+    others: list[Item] = []
+    for kind, value in kinds:
+        if kind == "conversation":
+            conv_items.append(_conversation_item(value, user))
+        elif kind == "conversations":
+            for c in value if isinstance(value, list) else value["conversations"]:
+                if isinstance(c, dict):
+                    conv_items.append(_conversation_item(c, user))
+        elif kind == "project":
+            others.append(_project_item(value))
+        elif kind == "projects":
+            others += [_project_item(p) for p in value if isinstance(p, dict)]
+        elif kind == "memory":
+            mem = _memory_item(value)
+            if mem:
+                mem.id = f"m:claude-memory-{len([i for i in others if i and i.id.startswith('m:')])}"
+            others.insert(0, mem)
+    for item in sorted((i for i in conv_items if i), key=lambda i: (i.date or "9999", i.title)):
+        add(item)
+    for item in others:
+        add(item)
+    if not export.items:
+        if any(k in ("conversation", "conversations") for k, _ in kinds):
+            raise ValueError("The export has no conversations with any text in them.")
+        raise ValueError(
+            "There's nothing to import in this file. Upload conversations-000.zip (your chats), and "
+            "projects-000.zip and memories-000.zip if you have them. light_metadata, frames and design "
+            "zips aren't needed."
+        )
+    # Claude's own memory reads best first
+    export.items.sort(key=lambda i: (not i.id.startswith("m:"), not i.id.startswith("c:"), i.date or "9999", i.title))
+    return export
 
 
 def batches(items: list[Item]) -> list[list[Item]]:
@@ -673,14 +757,17 @@ def notes_zip(out_dir: Path) -> bytes:
 # ---- a background job for the web app ----------------------------------------------
 
 class ImportJob:
-    """One import at a time: upload -> estimate -> start -> progress -> done. State survives restarts."""
+    """One import at a time: upload one or more parts -> estimate -> start -> progress -> done.
+
+    State survives restarts. A Claude memory export (Markdown notes) loads as soon as it arrives.
+    """
 
     def __init__(self, db: Database, settings: Settings, client_factory: Callable[[], Any]):
         self.db = db
         self.settings = settings
         self.client_factory = client_factory
         self.dir = Path(settings.import_dir)
-        self.upload = self.dir / ".upload" / "export.bin"
+        self.upload_dir = self.dir / ".upload"
         self.status_file = self.dir / ".status.json"
         self._lock = threading.Lock()
         self.status: dict[str, Any] = {"state": "idle"}
@@ -690,7 +777,7 @@ class ImportJob:
             except json.JSONDecodeError:
                 pass
         if self.status.get("state") == "running":
-            self._set(state="ready" if self.upload.exists() else "error",
+            self._set(state="ready" if self.parts() else "error",
                       error="The server restarted during the import. Start it again; finished parts are reused.")
 
     def _set(self, **kw: Any) -> None:
@@ -703,53 +790,72 @@ class ImportJob:
         with self._lock:
             return {**self.status, "notes": note_files(self.dir)}
 
-    def received(self) -> dict[str, Any]:
-        """Called once the upload is on disk: parse it and report what an import would cost.
+    def parts(self) -> list[Path]:
+        return sorted(self.upload_dir.glob("part-*.bin")) if self.upload_dir.exists() else []
 
-        A Claude memory export (Markdown files) is already distilled, so it is loaded right away.
-        """
+    def new_part(self) -> Path:
+        """Where the next uploaded file goes. A finished or failed import starts a fresh set of parts."""
+        if self.status.get("state") not in ("ready",):
+            self.clear(keep_status=True)
+        self.upload_dir.mkdir(parents=True, exist_ok=True)
+        return self.upload_dir / f"part-{len(self.parts()):03d}.bin"
+
+    def clear(self, keep_status: bool = False) -> None:
+        for p in self.parts():
+            p.unlink(missing_ok=True)
+        if not keep_status:
+            self._set(state="idle", error=None, estimate=None, files=[], progress=None)
+
+    def _user(self) -> str:
+        return self.settings.user_name if self.settings.user_name != "there" else "User"
+
+    def received(self, part: Path, filename: str = "") -> dict[str, Any]:
+        """Called once an uploaded file is on disk. Raises ValueError with a message for the user."""
         from .memory_export import is_memory_export, load_memory_export
 
-        raw = self.upload.read_bytes()
+        filename = Path(filename).name[:120] or "upload"
+        raw = part.read_bytes()
         if is_memory_export(raw):
             try:
                 result = load_memory_export(raw, self.db, self.dir, self._user())
             except (ValueError, zipfile.BadZipFile) as e:
-                self._set(state="error", error=str(e))
                 raise ValueError(str(e)) from e
             finally:
-                self.upload.unlink(missing_ok=True)
-            self._set(state="done", error=None, result=result, progress=None, estimate=None)
+                part.unlink(missing_ok=True)
+            if self.parts():  # other parts still waiting for "Start import"
+                self._set(error=None, memory_result=result)
+            else:
+                self._set(state="done", error=None, result=result, progress=None, estimate=None, files=[])
             return self.snapshot()
         try:
-            export = load_export(self.upload, self._user())
+            load_export(part, self._user())  # does this part hold anything we can use?
         except (ValueError, zipfile.BadZipFile) as e:
-            self.upload.unlink(missing_ok=True)
-            self._set(state="error", error=str(e))
-            raise ValueError(str(e)) from e
-        self._set(state="ready", error=None, estimate=export.estimate(), progress=None)
+            part.unlink(missing_ok=True)
+            msg = str(e) if not isinstance(e, zipfile.BadZipFile) else "That .zip couldn't be opened."
+            raise ValueError(f"{filename}: {msg}") from e
+        export = load_export(self.parts(), self._user())
+        files = [*(self.status.get("files") or []), filename] if self.status.get("state") == "ready" else [filename]
+        self._set(state="ready", error=None, estimate=export.estimate(), progress=None, files=files)
         return self.snapshot()
 
     def start(self) -> dict[str, Any]:
         with self._lock:
             if self.status.get("state") == "running":
                 raise RuntimeError("An import is already running.")
-        if not self.upload.exists():
+        if not self.parts():
             raise FileNotFoundError("Upload your Claude export first.")
         self._set(state="running", error=None, progress={"stage": "Starting", "done": 0, "total": 1})
         threading.Thread(target=self._run, daemon=True, name="claude-import").start()
         return self.snapshot()
 
-    def _user(self) -> str:
-        return self.settings.user_name if self.settings.user_name != "there" else "User"
-
     def _run(self) -> None:
         try:
-            export = load_export(self.upload, self._user())
+            export = load_export(self.parts(), self._user())
             imp = Importer(self.db, self.settings, self.client_factory(), self.dir,
                            progress=lambda s, d, t: self._set(progress={"stage": s, "done": d, "total": t}))
             stats = imp.run(export)
-            self.upload.unlink(missing_ok=True)  # the raw export isn't kept once it has been distilled
-            self._set(state="done", result=stats, progress=None)
+            for p in self.parts():  # the raw export isn't kept once it has been distilled
+                p.unlink(missing_ok=True)
+            self._set(state="done", result=stats, progress=None, files=[])
         except Exception as e:  # report it in the app; the cache keeps finished work
             self._set(state="error", error=f"{type(e).__name__}: {e}")

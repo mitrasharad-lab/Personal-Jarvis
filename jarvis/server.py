@@ -11,6 +11,7 @@ import os
 import secrets
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -273,25 +274,34 @@ def create_app(settings: Settings | None = None, jarvis: Jarvis | None = None) -
 
     @app.post("/api/import/upload", dependencies=guard)
     async def import_upload(request: Request) -> dict[str, Any]:
-        """The raw body is the claude.ai export (.zip or conversations.json). It is parsed, not yet summarised."""
+        """The raw body is one file of the claude.ai export (a .zip or .json). Upload several parts one after
+        another; they are parsed and added up, not yet summarised. Header X-Filename names the file."""
         if job.snapshot().get("state") == "running":
             raise HTTPException(409, "An import is already running.")
-        job.upload.parent.mkdir(parents=True, exist_ok=True)
+        part = job.new_part()
         size = 0
-        with job.upload.open("wb") as fh:
+        with part.open("wb") as fh:
             async for chunk in request.stream():
                 size += len(chunk)
                 if size > MAX_UPLOAD:
                     fh.close()
-                    job.upload.unlink(missing_ok=True)
+                    part.unlink(missing_ok=True)
                     raise HTTPException(413, "That file is larger than 1 GB.")
                 fh.write(chunk)
         if not size:
+            part.unlink(missing_ok=True)
             raise HTTPException(400, "The upload was empty.")
         try:
-            return job.received()
+            return job.received(part, urllib.parse.unquote(request.headers.get("x-filename", "")))
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
+
+    @app.delete("/api/import/upload", dependencies=guard)
+    def import_clear() -> dict[str, Any]:
+        if job.snapshot().get("state") == "running":
+            raise HTTPException(409, "An import is already running.")
+        job.clear()
+        return job.snapshot()
 
     @app.post("/api/import/start", dependencies=guard)
     def import_start() -> dict[str, Any]:

@@ -13,6 +13,7 @@ import json
 import os
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -21,14 +22,17 @@ from .config import Settings
 
 def main() -> None:
     p = argparse.ArgumentParser(prog="jarvis-import", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("export", type=Path, help="the .zip from claude.ai (or its conversations.json)")
+    p.add_argument("export", type=Path, nargs="+",
+                   help="the export .zip file(s) from claude.ai: conversations-000.zip, projects-000.zip, "
+                        "memories-000.zip, the older single .zip, a conversations.json, or a claude-memory .zip")
     p.add_argument("--out", type=Path, help="folder for the notes (default: next to the database)")
     p.add_argument("--no-memory", action="store_true", help="write the notes only; don't change Jarvis's memory")
     p.add_argument("--server", help="send the export to a running Jarvis (e.g. on Railway) instead of importing here")
     p.add_argument("--yes", "-y", action="store_true", help="don't ask before spending API credit")
     args = p.parse_args()
-    if not args.export.exists():
-        sys.exit(f"Not found: {args.export}")
+    for f in args.export:
+        if not f.exists():
+            sys.exit(f"Not found: {f}")
     if args.server:
         return _remote(args)
 
@@ -41,15 +45,20 @@ def main() -> None:
     user = settings.user_name if settings.user_name != "there" else "User"
     from .memory_export import is_memory_export, load_memory_export
 
-    raw = args.export.read_bytes()
-    if is_memory_export(raw):
-        out = args.out or settings.import_dir
-        r = load_memory_export(raw, Database(settings.db_path), out, user)
-        print(f"Loaded Claude's memory export: {r['files']} files kept as notes in {r['folder']}, "
-              f"{r['memories']} memories added.")
+    rest = []
+    for f in args.export:
+        raw = f.read_bytes()
+        if is_memory_export(raw):
+            out = args.out or settings.import_dir
+            r = load_memory_export(raw, Database(settings.db_path), out, user)
+            print(f"Loaded Claude's memory export {f.name}: {r['files']} files kept as notes in {r['folder']}, "
+                  f"{r['memories']} memories added.")
+        else:
+            rest.append(f)
+    if not rest:
         return
     try:
-        export = load_export(args.export, user)
+        export = load_export(rest, user)
     except ValueError as e:
         sys.exit(str(e))
     _show_estimate(export.estimate())
@@ -77,16 +86,24 @@ def _remote(args: argparse.Namespace) -> None:
     pw = os.getenv("JARVIS_PASSWORD") or getpass.getpass("Jarvis password: ")
     auth = "Basic " + base64.b64encode(f"{user}:{pw}".encode()).decode()
 
-    def call(path: str, data: bytes | None = None, method: str = "GET") -> dict:
-        req = urllib.request.Request(base + path, data=data, method=method, headers={"Authorization": auth})
+    def call(path: str, data: bytes | None = None, method: str = "GET", name: str = "") -> dict:
+        headers = {"Authorization": auth, **({"X-Filename": name} if name else {})}
+        req = urllib.request.Request(base + path, data=data, method=method, headers=headers)
         with urllib.request.urlopen(req, timeout=600) as res:
             return json.loads(res.read())
 
-    print("Uploading…")
-    status = call("/api/import/upload", args.export.read_bytes(), "POST")
-    if status.get("state") == "done":  # a Claude memory export loads straight away
-        r = status["result"]
-        print(f"Loaded Claude's memory export: {r['files']} files, {r['memories']} memories.")
+    status: dict = {}
+    for f in args.export:
+        print(f"Uploading {f.name}…")
+        try:
+            status = call("/api/import/upload", f.read_bytes(), "POST", f.name)
+        except urllib.error.HTTPError as e:
+            print("  " + json.loads(e.read() or b"{}").get("detail", str(e)))
+            continue
+        if status.get("state") == "done" and (status.get("result") or {}).get("kind") == "memory":
+            r = status["result"]
+            print(f"  Loaded Claude's memory export: {r['files']} files, {r['memories']} memories.")
+    if status.get("state") != "ready":
         return
     _show_estimate(status["estimate"])
     if not args.yes and input("Start the import? [y/N] ").strip().lower() not in {"y", "yes"}:

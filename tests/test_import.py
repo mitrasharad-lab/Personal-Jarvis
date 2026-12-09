@@ -115,7 +115,7 @@ def test_load_export_reads_zip_projects_and_memory():
     export = load_export(_export_zip(), "Sharad")
     ids = [i.id for i in export.items]
     assert "c:ccc" not in ids  # no text, skipped
-    assert ids[0] == "m:claude-memory"
+    assert ids[0].startswith("m:claude-memory")
     assert {"c:aaa", "c:bbb", "p:p1"} <= set(ids)
     sal = next(i for i in export.items if i.id == "c:aaa")
     assert "Sharad: I'm a product manager" in sal.text
@@ -186,7 +186,7 @@ def test_import_over_the_web_api(settings):
             t.join(30)
     st = web.get("/api/import").json()
     assert st["state"] == "done", st
-    assert not job.upload.exists()  # raw export removed once distilled
+    assert not job.parts()  # raw export removed once distilled
     assert "profile.md" in st["notes"]
     assert web.get("/api/notes/profile.md").text.startswith("# About Sharad")
     assert web.get("/api/notes/../j.db").status_code == 404
@@ -232,3 +232,56 @@ def test_claude_memory_export_loads_without_claude(settings):
     assert "Cloud Run" in web.get("/api/notes/claude-memory/projects/Flixr/overview.md").text
     prompt = build_system_prompt(jarvis.db, settings, "jarvis")
     assert "Claude's own memory files" in prompt and "Flixr" in prompt
+
+
+def _zip(files: dict[str, str]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, text in files.items():
+            z.writestr(name, text)
+    return buf.getvalue()
+
+
+MANIFEST = json.dumps({
+    "instructions": "Download each file using the export_url.",
+    "total_files": 2,
+    "data_files": [
+        {"category": "conversations", "filename": "conversations-000.zip", "export_url": "https://example.invalid/a"},
+        {"category": "memories", "filename": "memories-000.zip", "export_url": "https://example.invalid/b"},
+    ],
+})
+
+
+def test_part_zips_and_manifest(settings):
+    convs = json.loads(json.dumps([
+        {"uuid": "p1", "name": "Rent", "chat_messages": [{"sender": "human", "text": "My flat is vacant"}]},
+    ]))
+    one_conv = {"uuid": "p2", "name": "KR", "chat_messages": [{"sender": "human", "text": "Draft my FY27 KR"}]}
+    conv_part = _zip({"conversations.json": json.dumps(convs), "conversations/p2.json": json.dumps(one_conv)})
+    proj_part = _zip({"projects/abc.json": json.dumps({"uuid": "x", "name": "Flixr", "prompt_template": "AI suite"})})
+    mem_part = _zip({"memories.json": json.dumps({"conversations_memory": "Sharad runs business operations at a studio."})})
+    meta_part = _zip({"users.json": json.dumps([{"full_name": "S", "email_address": "s@example.invalid"}])})
+
+    export = load_export([conv_part, proj_part, mem_part], "Sharad")
+    ids = [i.id for i in export.items]
+    assert ids[0].startswith("m:") and {"c:p1", "c:p2", "p:x"} <= set(ids)
+
+    with pytest.raises(ValueError, match="manifest"):
+        load_export(MANIFEST.encode())
+    with pytest.raises(ValueError, match="conversations-000.zip"):
+        load_export(meta_part)
+
+    jarvis = Jarvis(Database(settings.db_path), settings, client=FakeImportClient())
+    web = TestClient(create_app(settings, jarvis))
+    r = web.post("/api/import/upload", content=MANIFEST.encode(), headers={"X-Filename": "manifest.json"})
+    assert r.status_code == 400 and "conversations-000.zip" in r.json()["detail"]
+    r = web.post("/api/import/upload", content=conv_part, headers={"X-Filename": "conversations-000.zip"})
+    assert r.json()["estimate"]["conversations"] == 2
+    r = web.post("/api/import/upload", content=meta_part, headers={"X-Filename": "light_metadata-000.zip"})
+    assert r.status_code == 400  # rejected, but the parts already uploaded stay
+    r = web.post("/api/import/upload", content=proj_part, headers={"X-Filename": "projects-000.zip"})
+    st = r.json()
+    assert st["state"] == "ready" and st["files"] == ["conversations-000.zip", "projects-000.zip"]
+    assert len(web.app.state.import_job.parts()) == 2
+    assert web.delete("/api/import/upload").json()["state"] == "idle"
+    assert not web.app.state.import_job.parts()

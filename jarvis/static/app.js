@@ -381,6 +381,37 @@ function noteLabel(name) {
   return NOTE_LABELS[base] || base;
 }
 
+function uploadButton(bodyEl, text) {
+  const wrap = document.createElement("div");
+  const label = document.createElement("label"); label.className = "file primary";
+  label.innerHTML = '<input type="file" multiple accept=".zip,.json,.jsonl,application/zip,application/json" hidden><span></span>';
+  label.querySelector("span").textContent = text;
+  const status = document.createElement("p"); status.className = "sub";
+  label.querySelector("input").onchange = async (ev) => {
+    const files = [...ev.target.files]; if (!files.length) return;
+    const problems = [];
+    for (const file of files) {
+      status.textContent = `Uploading ${file.name} (${(file.size / 1048576).toFixed(1)} MB)…`;
+      try {
+        const res = await fetch("/api/import/upload", {
+          method: "POST", body: file,
+          headers: { "Content-Type": "application/octet-stream", "X-Filename": encodeURIComponent(file.name) },
+        });
+        if (res.status === 401) { location.href = "/login"; return; }
+        if (!res.ok) problems.push((await res.json().catch(() => ({}))).detail || `${file.name}: ${res.statusText}`);
+      } catch (err) { problems.push(`${file.name}: ${err.message}`); }
+    }
+    await historyPanel(bodyEl);
+    if (problems.length) {
+      const warn = document.createElement("div"); warn.className = "import";
+      problems.forEach((m) => { const e = document.createElement("p"); e.className = "err"; e.textContent = m; warn.appendChild(e); });
+      bodyEl.prepend(warn);
+    }
+  };
+  wrap.appendChild(label); wrap.appendChild(status);
+  return wrap;
+}
+
 async function historyPanel(bodyEl) {
   clearTimeout(historyTimer);
   if ($("#panel").hidden) return;
@@ -399,13 +430,20 @@ async function historyPanel(bodyEl) {
     historyTimer = setTimeout(() => historyPanel(bodyEl), 4000);
   } else if (st.state === "ready" && st.estimate) {
     const e = st.estimate;
-    p(`Found <b>${e.conversations}</b> conversations (${e.messages} messages) from ${esc(e.first_date)} to ${esc(e.last_date)}.`
+    if (st.files?.length) p(`<span class="sub">Ready: ${esc(st.files.join(", "))}</span>`);
+    if (st.memory_result) p(`Claude's memory is already loaded (${st.memory_result.memories} key facts).`);
+    p(`Found <b>${e.conversations}</b> conversations (${e.messages} messages)` + (e.first_date ? ` from ${esc(e.first_date)} to ${esc(e.last_date)}` : "") + "."
       + (e.extra_sources?.length ? `<br><span class="sub">Also: ${esc(e.extra_sources.join(", "))}</span>` : ""));
     if (st.error) p(`<span class="err">${esc(st.error)}</span>`);
     p(`Summarising them uses your Claude API credit: roughly <b>$${e.est_cost_usd}</b>, once.`);
+    const row = document.createElement("div"); row.className = "actions";
     const go = document.createElement("button"); go.className = "primary"; go.textContent = "Start import";
     go.onclick = async () => { go.disabled = true; await api("/api/import/start", { method: "POST" }); historyPanel(bodyEl); };
-    box.appendChild(go);
+    const reset = document.createElement("button"); reset.textContent = "Start over";
+    reset.onclick = async () => { await api("/api/import/upload", { method: "DELETE" }); historyPanel(bodyEl); };
+    row.appendChild(go); row.appendChild(reset);
+    box.appendChild(row);
+    box.appendChild(uploadButton(bodyEl, "Add another .zip"));
   } else {
     if (st.state === "done" && st.result?.kind === "memory") {
       const r = st.result;
@@ -419,22 +457,8 @@ async function historyPanel(bodyEl) {
     } else {
       p("Bring in everything you have talked about with Claude, so you don't have to repeat yourself. Jarvis turns it into notes by topic and remembers the key facts.");
     }
-    p('<span class="sub">Two kinds of .zip work here. <b>Your whole history:</b> on claude.ai, open Settings → Privacy → Export data, then download the .zip from the email. <b>Claude\'s memory</b> (the claude-memory .zip of notes): it loads instantly and costs nothing.</span>');
-    const label = document.createElement("label"); label.className = "file primary";
-    label.innerHTML = '<input type="file" accept=".zip,.json,application/zip,application/json" hidden><span></span>';
-    label.querySelector("span").textContent = st.state === "done" ? "Import another .zip" : "Choose the .zip";
-    const status = document.createElement("p"); status.className = "sub";
-    label.querySelector("input").onchange = async (ev) => {
-      const file = ev.target.files[0]; if (!file) return;
-      status.textContent = `Uploading ${file.name} (${(file.size / 1048576).toFixed(1)} MB)…`;
-      try {
-        const res = await fetch("/api/import/upload", { method: "POST", body: file, headers: { "Content-Type": "application/octet-stream" } });
-        if (res.status === 401) { location.href = "/login"; return; }
-        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText);
-        historyPanel(bodyEl);
-      } catch (err) { status.textContent = "Upload failed: " + err.message; }
-    };
-    box.appendChild(label); box.appendChild(status);
+    p('<span class="sub"><b>Your whole history:</b> on claude.ai, open Settings → Privacy → Export data. The email links to a list of downloads: get <b>conversations-000.zip</b> (plus projects-000.zip and memories-000.zip) and choose them here, several at once is fine. <b>Claude\'s memory</b> (the claude-memory .zip of notes) works too: it loads instantly and costs nothing.</span>');
+    box.appendChild(uploadButton(bodyEl, st.state === "done" ? "Import more .zip files" : "Choose the .zip files"));
   }
   bodyEl.appendChild(box);
 

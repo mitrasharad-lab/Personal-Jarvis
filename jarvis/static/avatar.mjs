@@ -75,7 +75,7 @@ function addHeadset(head) {
   const bone = head.armature?.getObjectByName("Head");
   if (!bone) return;
   const glow = new THREE.MeshStandardMaterial({ color: 0x7fd6ff, emissive: 0x3ab8ff, emissiveIntensity: 1.6, roughness: 0.3 });
-  const shell = new THREE.MeshStandardMaterial({ color: 0xe8edf3, metalness: 0.6, roughness: 0.25 });
+  const shell = new THREE.MeshStandardMaterial({ color: 0x3a4250, metalness: 0.85, roughness: 0.28 });
   const group = new THREE.Group();
   group.name = "JarvisHeadset";
   const s = 0.01; // the avatar's head bone works in metres
@@ -124,10 +124,74 @@ function localiseLook(head) {
     for (const m of mats) {
       const n = (m.name || "").toLowerCase();
       if (!m.color) continue;
-      if (n === "head" || n === "body") m.color.setRGB(0.82, 0.62, 0.48);
+      if (n === "head" || n === "body") m.color.setRGB(0.86, 0.63, 0.48);
       else if (n.includes("hair")) m.color.setRGB(0.09, 0.06, 0.05);
       else if (n === "eyes") m.color.setRGB(0.4, 0.28, 0.2);
     }
+  });
+}
+
+// Studio lighting and richer materials: a warm key light on the face, cool
+// blue rim lights from behind to match the sci-fi scene, physically based
+// skin with a soft sheen, wet-looking eyes and finer hair edges.
+function studioLook(head) {
+  const r = head.renderer, scene = head.scene;
+  r.toneMapping = THREE.ACESFilmicToneMapping;
+  r.toneMappingExposure = 1.08;
+  if ("environmentIntensity" in scene) scene.environmentIntensity = 0.55;
+  head.lightAmbient.color.set(0xcfe6ff);
+  head.lightAmbient.intensity = 0.9;
+  head.lightDirect.visible = false;
+  head.lightSpot.visible = false;
+
+  const target = head.armature.getObjectByName("Head") || head.armature;
+  const add = (color, intensity, x, y, z) => {
+    const l = new THREE.DirectionalLight(color, intensity);
+    l.position.set(x, y, z);
+    l.target = target;
+    scene.add(l);
+    return l;
+  };
+  add(0xffdcc0, 3.4, 0.9, 2.3, 2.2);    // key: warm, front-left of camera
+  add(0xbfdcff, 1.1, -1.4, 1.6, 1.8);   // fill: soft and cool
+  const rimL = add(0x4fc3ff, 5.5, -1.6, 2.1, -1.6);  // rims: sci-fi blue edges
+  const rimR = add(0x7f9bff, 4.5, 1.6, 2.0, -1.6);
+  const top = add(0xffffff, 1.4, 0, 3.5, -0.4);      // hair light
+  head.rims = [rimL, rimR, top];
+
+  head.armature.traverse((o) => {
+    if (!o.isMesh || !o.material) return;
+    const m = o.material;
+    const n = (m.name || "").toLowerCase();
+    if (n === "head" || n === "body") {
+      const skin = new THREE.MeshPhysicalMaterial();
+      THREE.MeshStandardMaterial.prototype.copy.call(skin, m);
+      skin.roughness = 0.62;
+      skin.metalness = 0;
+      skin.metalnessMap = null;
+      skin.sheen = 0.35;
+      skin.sheenRoughness = 0.5;
+      skin.sheenColor = new THREE.Color(0xffc9a8);
+      skin.specularIntensity = 0.45;
+      skin.envMapIntensity = 0.6;
+      o.material = skin;
+    } else if (n === "eyes") {
+      m.roughness = 0.08;
+      m.metalness = 0;
+      m.metalnessMap = null;
+      m.envMapIntensity = 1.6;
+    } else if (n === "teeth") {
+      m.roughness = 0.35;
+      m.metalness = 0;
+      m.metalnessMap = null;
+    } else if (n.includes("hair")) {
+      m.roughness = 0.6;
+      m.metalness = 0;
+      m.envMapIntensity = 0.7;
+    } else if (n.includes("look")) {
+      m.envMapIntensity = 0.7;
+    }
+    o.material.needsUpdate = true;
   });
 }
 
@@ -157,7 +221,9 @@ export class JarvisAvatar {
       ttsEndpoint: "none",
       lipsyncModules: ["en"],
       cameraView: "upper",
-      modelPixelRatio: Math.min(1, 2 / (window.devicePixelRatio || 1)),
+      // Render at 1.5-2x on every screen (supersampled on laptops) for sharp detail.
+      modelPixelRatio: Math.min(2, Math.max(1.5, window.devicePixelRatio || 1)) / (window.devicePixelRatio || 1),
+      modelFPS: 60,
       cameraRotateEnable: false,
       cameraZoomEnable: false,
       cameraPanEnable: false,
@@ -173,6 +239,7 @@ export class JarvisAvatar {
       if (ev.lengthComputable && onprogress) onprogress(ev.loaded / ev.total);
     });
     localiseLook(this.head);
+    studioLook(this.head);
     const hs = addHeadset(this.head);
     this.glow = hs?.glow || null;
     try {

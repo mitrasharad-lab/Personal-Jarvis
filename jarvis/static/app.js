@@ -555,6 +555,33 @@ async function refresh() {
 // ---------- boot ----------
 function autosize() { const i = $("#input"); i.style.height = "auto"; i.style.height = Math.min(i.scrollHeight, 200) + "px"; }
 
+// ---------- new versions apply on every device by themselves ----------
+// The server reports a version hash; when it changes (a new deploy), reload once Jarvis is idle.
+let loadedVersion = null, updatePending = false;
+async function serverVersion() {
+  try { const r = await fetch("/api/version", { cache: "no-store" }); return r.ok ? (await r.json()).version : null; } catch (_) { return null; }
+}
+function reloadWhenIdle() {
+  updatePending = true;
+  const idle = !state.busy && ($("#talk").hidden || $("#talk").dataset.state === "idle") && !$("#input").value.trim() && $("#talk-form").hidden;
+  if (idle) location.reload();
+}
+async function checkForUpdate() {
+  const v = await serverVersion();
+  if (!v) return;
+  if (!loadedVersion) { loadedVersion = v; return; }
+  if (v !== loadedVersion) reloadWhenIdle();
+}
+function setupUpdates() {
+  checkForUpdate();
+  setInterval(() => (updatePending ? reloadWhenIdle() : checkForUpdate()), 5 * 60 * 1000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { checkForUpdate(); navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {}); } });
+  if (!("serviceWorker" in navigator)) return;
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (hadController) reloadWhenIdle(); });
+  navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).then((r) => r.update()).catch(() => {});
+}
+
 async function boot() {
   state.config = await api("/api/config");
   const sel = $("#mode");
@@ -581,7 +608,7 @@ async function boot() {
   }
   // One shared server means phone and laptop see the same history: refresh when you come back to the app.
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refresh(); });
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  setupUpdates();
 
   const list = await loadConversations();
   if (list.length) await openConversation(list[0].id);

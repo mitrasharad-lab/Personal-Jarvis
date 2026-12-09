@@ -279,3 +279,13 @@ def test_static_module_types(settings):
                         ("/static/avatar/jarvis.glb", "model/gltf-binary")]:
         r = client.get(path)
         assert r.status_code == 200 and ctype in r.headers["content-type"], (path, r.headers.get("content-type"))
+
+
+def test_updates_reach_every_device(settings):
+    jarvis, _ = make(settings, [])
+    client = TestClient(create_app(settings, jarvis))
+    v = client.get("/api/version")
+    assert v.status_code == 200 and len(v.json()["version"]) == 12 and v.headers["cache-control"] == "no-store"
+    assert client.get("/static/app.js").headers["cache-control"] == "no-cache"
+    assert client.get("/sw.js").headers["cache-control"] == "no-cache"
+    assert "max-age" in client.get("/static/avatar/jarvis.glb").headers["cache-control"]

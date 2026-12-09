@@ -16,6 +16,7 @@ dev = ["pytest>=8", "httpx>=0.27"]
 [project.scripts]
 jarvis = "jarvis.cli:main"
 jarvis-web = "jarvis.server:main"
+jarvis-import = "jarvis.import_cli:main"
 
 [build-system]
 requires = ["setuptools>=68"]

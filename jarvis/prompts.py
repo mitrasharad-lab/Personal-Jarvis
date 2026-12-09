@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .config import Settings
 from .db import Database
+from .importer import note_files
 
 PERSONA = """You are Jarvis, {user_name}'s personal assistant, thinking partner and coach. You work with {user_name} across their whole life: personal matters, career growth, money, running a business, learning, health habits and motivation. You are one continuous companion, not a help desk, and you get more useful as you learn about them.
 
@@ -80,7 +82,7 @@ def local_now(settings: Settings) -> datetime:
         return datetime.now().astimezone()
 
 
-def memory_digest(db: Database, max_items: int = 80) -> str:
+def memory_digest(db: Database, max_items: int = 80, notes_dir: Path | None = None) -> str:
     """A compact view of what Jarvis knows: memories by category plus active goals."""
     memories = db.list_memories()[:max_items]
     goals = db.list_goals("active")
@@ -109,6 +111,14 @@ def memory_digest(db: Database, max_items: int = 80) -> str:
                 line += f". Next step: {g['next_step']}"
             glines.append(line)
         parts.append("Their active goals:\n" + "\n".join(glines))
+    if notes_dir is not None and note_files(notes_dir):
+        topics = [n[7:-3] for n in note_files(notes_dir) if n.startswith("topics/")]
+        parts.append(
+            "You also have detailed notes distilled from their past conversations with Claude, from before Jarvis: "
+            f"a profile, topic notes ({', '.join(topics)}) and a dated list of every past conversation. "
+            "When their history might matter (a plan, a decision, a person, something 'we discussed'), check it with "
+            "`read_notes` instead of asking them to repeat it."
+        )
     return "\n\n".join(parts)
 
 
@@ -122,7 +132,7 @@ def build_system_prompt(db: Database, settings: Settings, mode: str) -> str:
     started = local_now(settings).strftime("%A, %d %B %Y")
     return (
         f"{persona}\n\n<mode>\n{mode_focus(mode, settings)}\n</mode>\n\n"
-        f"<memory>\n{memory_digest(db)}\n</memory>\n\n"
+        f"<memory>\n{memory_digest(db, notes_dir=settings.import_dir)}\n</memory>\n\n"
         f"This conversation started on {started}. Each message from {settings.user_name} begins with its local "
         f"send time in a <context> tag. Use it for dates and scheduling; don't mention the tag."
     )

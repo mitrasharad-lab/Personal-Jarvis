@@ -169,7 +169,7 @@ class Jarvis:
             if gap > STALE_AFTER:
                 notes.append(
                     "Some time has passed since the last message. Your memory may have changed in other "
-                    f"conversations; here is the current view.\n<memory>\n{memory_digest(self.db)}\n</memory>"
+                    f"conversations; here is the current view.\n<memory>\n{memory_digest(self.db, notes_dir=self.settings.import_dir)}\n</memory>"
                 )
         return notes
 

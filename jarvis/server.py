@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from .agent import Jarvis
 from .config import Settings
 from .db import Database
+from .importer import ImportJob, note_path, notes_zip
 from .prompts import DEFAULT_MODE, MODES
 
 STATIC = Path(__file__).parent / "static"
@@ -48,6 +49,7 @@ def _build_version() -> str:
 
 BUILD = _build_version()
 COOKIE = "jarvis_session"
+MAX_UPLOAD = 1024 * 1024 * 1024
 COOKIE_MAX_AGE = 60 * 60 * 24 * 90  # stay signed in on each device for 90 days
 
 
@@ -259,6 +261,60 @@ def create_app(settings: Settings | None = None, jarvis: Jarvis | None = None) -
     @app.get("/api/goals", dependencies=guard)
     def goals(status: str = "all") -> list[dict[str, Any]]:
         return db.list_goals(status)
+
+    # ---- Claude history import --------------------------------------------------
+
+    job = ImportJob(db, settings, lambda: jarvis.client)
+    app.state.import_job = job
+
+    @app.get("/api/import", dependencies=guard)
+    def import_status() -> dict[str, Any]:
+        return job.snapshot()
+
+    @app.post("/api/import/upload", dependencies=guard)
+    async def import_upload(request: Request) -> dict[str, Any]:
+        """The raw body is the claude.ai export (.zip or conversations.json). It is parsed, not yet summarised."""
+        if job.snapshot().get("state") == "running":
+            raise HTTPException(409, "An import is already running.")
+        job.upload.parent.mkdir(parents=True, exist_ok=True)
+        size = 0
+        with job.upload.open("wb") as fh:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > MAX_UPLOAD:
+                    fh.close()
+                    job.upload.unlink(missing_ok=True)
+                    raise HTTPException(413, "That file is larger than 1 GB.")
+                fh.write(chunk)
+        if not size:
+            raise HTTPException(400, "The upload was empty.")
+        try:
+            return job.received()
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.post("/api/import/start", dependencies=guard)
+    def import_start() -> dict[str, Any]:
+        try:
+            return job.start()
+        except RuntimeError as e:
+            raise HTTPException(409, str(e)) from e
+        except FileNotFoundError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.get("/api/notes.zip", dependencies=guard)
+    def notes_download() -> Response:
+        return Response(
+            notes_zip(settings.import_dir), media_type="application/zip",
+            headers={"Content-Disposition": 'attachment; filename="jarvis-notes.zip"'},
+        )
+
+    @app.get("/api/notes/{name:path}", dependencies=guard)
+    def note(name: str) -> Response:
+        path = note_path(settings.import_dir, name)
+        if not path:
+            raise HTTPException(404, "No such note")
+        return Response(path.read_text(), media_type="text/markdown; charset=utf-8")
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app

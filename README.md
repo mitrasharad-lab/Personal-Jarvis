@@ -92,6 +92,32 @@ JARVIS_SERVER_URL=https://your-jarvis.example.com JARVIS_PASSWORD=... jarvis
 
 The terminal then shares the same history and memory as your phone and browser.
 
+## Bring in your past Claude conversations
+
+So you don't have to repeat yourself, Jarvis can read your whole claude.ai history once and keep what matters.
+
+1. On claude.ai, open **Settings → Privacy → Export data**. You get an email with a link to a `.zip`;
+   download it (the link expires after a day).
+2. In Jarvis, open **Past Claude chats** in the menu and choose the `.zip`. Jarvis shows how many
+   conversations it found and roughly what summarising them will cost in API credit, then you tap
+   **Start import**.
+
+Jarvis then sends the conversations to Claude in batches and writes, in the import folder
+(`/data/claude-history` on Railway, `data/claude-history` locally; never in this repo):
+
+- `profile.md`: who you are, what you're working towards and how you like to be helped
+- `topics/*.md`: one organised file per area (career, money, business, health, personal, learning, tech, ...)
+- `conversations.md`: every past conversation by month, with a one-line summary
+
+It also loads up to 150 key facts into Jarvis's memory (replacing the ones from any earlier import, and
+leaving memories Jarvis saved in chat alone), adds goals that still look active, and gives Jarvis a
+`read_notes` tool to look up the details. You can read the notes or download them as a `.zip` from the
+same screen. The uploaded export is deleted once it has been distilled. Every Claude result is cached,
+so an interrupted import resumes without paying again for the finished parts.
+
+From a terminal instead: `jarvis-import ~/Downloads/data-export.zip` (imports into the local
+database), or add `--server https://your-jarvis.up.railway.app` to send it to the live app.
+
 ## Configuration
 
 | Variable | Default | What it does |

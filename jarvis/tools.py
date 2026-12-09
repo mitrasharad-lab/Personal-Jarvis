@@ -13,6 +13,7 @@ from typing import Any, Callable
 
 from .config import Settings
 from .db import GOAL_AREAS, GOAL_STATUSES, MEMORY_CATEGORIES, Database
+from .importer import note_files, note_path, search_notes
 from .prompts import local_now
 
 
@@ -120,6 +121,18 @@ CUSTOM_TOOLS: list[dict[str, Any]] = [
         },
         [],
     ),
+    _tool(
+        "read_notes",
+        "Read the notes distilled from the user's past conversations with Claude (before Jarvis): their profile, "
+        "one file per topic (career, finance, business, health, personal, learning, tech, creative, other) and a "
+        "dated catalogue of every past conversation. Give `query` to search all notes by keywords, `name` to read "
+        "one file (e.g. 'profile', 'career', 'conversations'), or neither to list the files.",
+        {
+            "name": {"type": "string"},
+            "query": {"type": "string"},
+        },
+        [],
+    ),
 ]
 
 
@@ -201,6 +214,7 @@ class ToolExecutor:
             "list_goals": self._list_goals,
             "log_transaction": self._log_transaction,
             "finance_summary": self._finance_summary,
+            "read_notes": self._read_notes,
         }
 
     def run(self, name: str, args: Any) -> tuple[str, bool]:
@@ -228,6 +242,7 @@ class ToolExecutor:
             "list_goals": "Checked goals",
             "log_transaction": f"Logged {a.get('kind', 'transaction')}",
             "finance_summary": "Reviewed money log",
+            "read_notes": "Checked past notes",
         }.get(name, name)
 
     def _today(self) -> str:
@@ -283,3 +298,19 @@ class ToolExecutor:
         start = a.get("start_date") or today[:8] + "01"
         end = a.get("end_date") or today
         return self.db.finance_summary(start, end)
+
+    def _read_notes(self, a: dict[str, Any]) -> Any:
+        root = self.settings.import_dir
+        files = note_files(root)
+        if not files:
+            return "No notes yet. The user can import their Claude history from the app's menu."
+        if a.get("query"):
+            hits = search_notes(root, a["query"])
+            return hits or f"Nothing matched. Files: {', '.join(files)}"
+        if a.get("name"):
+            path = note_path(root, a["name"])
+            if not path:
+                return f"No note called '{a['name']}'. Files: {', '.join(files)}"
+            text = path.read_text()
+            return text if len(text) <= 60000 else text[:60000] + "\n[… cut; search with `query` for the rest]"
+        return {"files": files}

@@ -374,6 +374,9 @@ const NOTE_LABELS = {
   tech: "Tech, coding and projects", creative: "Writing and creative work", other: "Everything else",
 };
 function noteLabel(name) {
+  if (name.startsWith("claude-memory/")) {
+    return "Claude memory › " + name.slice(14).replace(/\.md$/, "").replace(/\/index$/, "").split("/").join(" › ");
+  }
   const base = name.replace("topics/", "").replace(".md", "");
   return NOTE_LABELS[base] || base;
 }
@@ -404,7 +407,10 @@ async function historyPanel(bodyEl) {
     go.onclick = async () => { go.disabled = true; await api("/api/import/start", { method: "POST" }); historyPanel(bodyEl); };
     box.appendChild(go);
   } else {
-    if (st.state === "done" && st.result) {
+    if (st.state === "done" && st.result?.kind === "memory") {
+      const r = st.result;
+      p(`<b>Loaded Claude's memory: ${r.files} files.</b> Jarvis now remembers ${r.memories} key facts from it, and can look up the notes below.`);
+    } else if (st.state === "done" && st.result) {
       const r = st.result;
       p(`<b>Imported ${r.conversations} conversations.</b> Jarvis now remembers ${r.memories} key facts`
         + (r.goals_added ? ` and is tracking ${r.goals_added} goals from them` : "") + ", and can look up the notes below.");
@@ -413,10 +419,10 @@ async function historyPanel(bodyEl) {
     } else {
       p("Bring in everything you have talked about with Claude, so you don't have to repeat yourself. Jarvis turns it into notes by topic and remembers the key facts.");
     }
-    p('<span class="sub">On claude.ai, open Settings → Privacy → <b>Export data</b>. You get an email with a download link for a .zip. Download it, then choose it here.</span>');
+    p('<span class="sub">Two kinds of .zip work here. <b>Your whole history:</b> on claude.ai, open Settings → Privacy → Export data, then download the .zip from the email. <b>Claude\'s memory</b> (the claude-memory .zip of notes): it loads instantly and costs nothing.</span>');
     const label = document.createElement("label"); label.className = "file primary";
     label.innerHTML = '<input type="file" accept=".zip,.json,application/zip,application/json" hidden><span></span>';
-    label.querySelector("span").textContent = st.state === "done" ? "Import a newer export" : "Choose the export .zip";
+    label.querySelector("span").textContent = st.state === "done" ? "Import another .zip" : "Choose the .zip";
     const status = document.createElement("p"); status.className = "sub";
     label.querySelector("input").onchange = async (ev) => {
       const file = ev.target.files[0]; if (!file) return;

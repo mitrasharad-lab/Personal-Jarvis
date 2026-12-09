@@ -192,3 +192,43 @@ def test_import_over_the_web_api(settings):
     assert web.get("/api/notes/../j.db").status_code == 404
     z = zipfile.ZipFile(io.BytesIO(web.get("/api/notes.zip").content))
     assert "jarvis-notes/topics/finance.md" in z.namelist()
+
+
+def _memory_zip() -> bytes:
+    files = {
+        "claude-memory-2026-12-09/profile.md": '---\nname: "profile"\ndescription: "Who Sharad is"\n---\n\n- Name: Sharad Mitra\n- Lives in Bangalore\n',
+        "claude-memory-2026-12-09/preferences.md": '---\nname: "preferences"\n---\n- Prefers concise bullets\n',
+        "claude-memory-2026-12-09/people/neha.md": '---\nname: "neha"\ndescription: "Direct report"\n---\n- BizOps associate\n',
+        "claude-memory-2026-12-09/projects/Flixr/index.md": '---\nname: "Flixr"\ndescription: "AI creative suite"\n---\n',
+        "claude-memory-2026-12-09/projects/Flixr/overview.md": '---\nname: "overview"\n---\n- Runs on Cloud Run\n',
+        "claude-memory-2026-12-09/topics/gaming.md": '---\nname: "gaming"\n---\n- Plays Valorant on weekends\n',
+        "../evil.md": "- nope\n",
+    }
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, text in files.items():
+            z.writestr(name, text)
+    return buf.getvalue()
+
+
+def test_claude_memory_export_loads_without_claude(settings):
+    client = FakeImportClient()
+    jarvis = Jarvis(Database(settings.db_path), settings, client=client)
+    jarvis.db.add_memory("other", "Saved in chat", 3)
+    web = TestClient(create_app(settings, jarvis))
+    for _ in range(2):  # loading again replaces, doesn't duplicate
+        st = web.post("/api/import/upload", content=_memory_zip()).json()
+        assert st["state"] == "done" and st["result"]["kind"] == "memory"
+    assert not client.calls
+    mems = [m["content"] for m in jarvis.db.list_memories()]
+    assert "Saved in chat" in mems
+    assert any("Lives in Bangalore" in m for m in mems)
+    assert any("Neha" in m and "BizOps" in m for m in mems)
+    assert any('project "Flixr"' in m and "AI creative suite" in m for m in mems)
+    assert not any("nope" in m for m in mems)
+    assert len([m for m in jarvis.db.list_memories() if m.get("source") == "claude-memory"]) == len(mems) - 1
+    assert "claude-memory/projects/Flixr/overview.md" in st["notes"]
+    assert not (settings.import_dir.parent / "evil.md").exists()
+    assert "Cloud Run" in web.get("/api/notes/claude-memory/projects/Flixr/overview.md").text
+    prompt = build_system_prompt(jarvis.db, settings, "jarvis")
+    assert "Claude's own memory files" in prompt and "Flixr" in prompt

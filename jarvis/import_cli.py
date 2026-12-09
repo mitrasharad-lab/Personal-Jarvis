@@ -39,6 +39,15 @@ def main() -> None:
 
     settings = Settings.from_env()
     user = settings.user_name if settings.user_name != "there" else "User"
+    from .memory_export import is_memory_export, load_memory_export
+
+    raw = args.export.read_bytes()
+    if is_memory_export(raw):
+        out = args.out or settings.import_dir
+        r = load_memory_export(raw, Database(settings.db_path), out, user)
+        print(f"Loaded Claude's memory export: {r['files']} files kept as notes in {r['folder']}, "
+              f"{r['memories']} memories added.")
+        return
     try:
         export = load_export(args.export, user)
     except ValueError as e:
@@ -75,6 +84,10 @@ def _remote(args: argparse.Namespace) -> None:
 
     print("Uploading…")
     status = call("/api/import/upload", args.export.read_bytes(), "POST")
+    if status.get("state") == "done":  # a Claude memory export loads straight away
+        r = status["result"]
+        print(f"Loaded Claude's memory export: {r['files']} files, {r['memories']} memories.")
+        return
     _show_estimate(status["estimate"])
     if not args.yes and input("Start the import? [y/N] ").strip().lower() not in {"y", "yes"}:
         return

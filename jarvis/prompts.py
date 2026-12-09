@@ -111,11 +111,19 @@ def memory_digest(db: Database, max_items: int = 80, notes_dir: Path | None = No
                 line += f". Next step: {g['next_step']}"
             glines.append(line)
         parts.append("Their active goals:\n" + "\n".join(glines))
-    if notes_dir is not None and note_files(notes_dir):
-        topics = [n[7:-3] for n in note_files(notes_dir) if n.startswith("topics/")]
+    files = note_files(notes_dir) if notes_dir is not None else []
+    if files:
+        kinds = []
+        topics = [n[7:-3] for n in files if n.startswith("topics/")]
+        if topics:
+            kinds.append(f"notes distilled from their past Claude conversations (a profile, topics: {', '.join(topics)}, "
+                         "and a dated list of every conversation)")
+        projects = sorted({n.split("/")[2] for n in files if n.startswith("claude-memory/projects/") and n.count("/") > 2})
+        if any(n.startswith("claude-memory/") for n in files):
+            kinds.append("Claude's own memory files about them (profile, preferences, people, areas, topics"
+                         + (f", and projects: {', '.join(projects)}" if projects else "") + ")")
         parts.append(
-            "You also have detailed notes distilled from their past conversations with Claude, from before Jarvis: "
-            f"a profile, topic notes ({', '.join(topics)}) and a dated list of every past conversation. "
+            "You also have detailed notes from before Jarvis: " + "; and ".join(kinds) + ". "
             "When their history might matter (a plan, a decision, a person, something 'we discussed'), check it with "
             "`read_notes` instead of asking them to repeat it."
         )

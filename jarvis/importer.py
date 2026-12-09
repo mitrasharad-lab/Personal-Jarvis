@@ -639,7 +639,8 @@ def note_files(out_dir: Path) -> list[str]:
 def note_path(out_dir: Path, name: str) -> Path | None:
     """Resolve a note by file name or topic key ("profile", "career", "topics/career.md")."""
     name = name.strip().strip("/")
-    for cand in (name, f"{name}.md", f"topics/{name}", f"topics/{name}.md"):
+    for cand in (name, f"{name}.md", f"topics/{name}", f"topics/{name}.md",
+                 f"claude-memory/{name}", f"claude-memory/{name}.md"):
         if cand in note_files(out_dir):
             return out_dir / cand
     return None
@@ -703,7 +704,23 @@ class ImportJob:
             return {**self.status, "notes": note_files(self.dir)}
 
     def received(self) -> dict[str, Any]:
-        """Called once the upload is on disk: parse it and report what an import would cost."""
+        """Called once the upload is on disk: parse it and report what an import would cost.
+
+        A Claude memory export (Markdown files) is already distilled, so it is loaded right away.
+        """
+        from .memory_export import is_memory_export, load_memory_export
+
+        raw = self.upload.read_bytes()
+        if is_memory_export(raw):
+            try:
+                result = load_memory_export(raw, self.db, self.dir, self._user())
+            except (ValueError, zipfile.BadZipFile) as e:
+                self._set(state="error", error=str(e))
+                raise ValueError(str(e)) from e
+            finally:
+                self.upload.unlink(missing_ok=True)
+            self._set(state="done", error=None, result=result, progress=None, estimate=None)
+            return self.snapshot()
         try:
             export = load_export(self.upload, self._user())
         except (ValueError, zipfile.BadZipFile) as e:

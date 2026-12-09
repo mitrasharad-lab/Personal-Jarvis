@@ -123,10 +123,11 @@ CUSTOM_TOOLS: list[dict[str, Any]] = [
     ),
     _tool(
         "read_notes",
-        "Read the notes distilled from the user's past conversations with Claude (before Jarvis): their profile, "
-        "one file per topic (career, finance, business, health, personal, learning, tech, creative, other) and a "
-        "dated catalogue of every past conversation. Give `query` to search all notes by keywords, `name` to read "
-        "one file (e.g. 'profile', 'career', 'conversations'), or neither to list the files.",
+        "Read the notes from the user's past with Claude (before Jarvis): notes distilled from their conversations "
+        "(profile, one file per topic, a dated catalogue of every conversation) and Claude's own memory files about "
+        "them (claude-memory/: profile, preferences, people, areas, topics, projects). Give `query` to search all "
+        "notes by keywords, `name` to read one file (e.g. 'profile', 'career', 'claude-memory/projects/X/overview.md'), "
+        "or neither to list the files.",
         {
             "name": {"type": "string"},
             "query": {"type": "string"},
